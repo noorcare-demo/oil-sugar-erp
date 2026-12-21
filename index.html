@@ -1,0 +1,1599 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نظام إدارة المشروع</title>
+<style>:root {
+  --teal: #0f3d3e;
+  --teal2: #17605f;
+  --gold: #d9a441;
+  --bg: #f2f5f7;
+  --card: #ffffff;
+  --line: #e2e8ec;
+  --text: #1c2733;
+  --muted: #6b7c8c;
+  --red: #c0392b;
+  --green: #1e8449;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: 'Segoe UI', Tahoma, 'Noto Sans Arabic', Arial, sans-serif;
+  background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.6;
+}
+.hidden { display: none !important; }
+.muted { color: var(--muted); }
+.err { color: var(--red); min-height: 20px; margin: 8px 0 0; font-size: 13px; }
+.spacer { flex: 1; }
+
+/* gate */
+.gate { min-height: 100vh; display: grid; place-items: center; background: linear-gradient(160deg, #0f3d3e, #17605f 60%, #0b2b2c); }
+.gate-box { background: #fff; width: 380px; max-width: 92vw; padding: 28px 26px; border-radius: 16px; box-shadow: 0 18px 50px rgba(0,0,0,.25); }
+.gate-mark { width: 54px; height: 54px; border-radius: 14px; background: var(--teal); color: var(--gold); display: grid; place-items: center; font-size: 26px; font-weight: 700; margin-bottom: 14px; }
+.gate-box h1 { font-size: 20px; margin: 0 0 4px; color: var(--teal); }
+.gate-box label { display: block; margin: 12px 0 4px; font-size: 13px; color: var(--muted); }
+.gate-box input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; font: inherit; }
+.gate-box input:focus { outline: 2px solid rgba(217,164,65,.35); border-color: var(--gold); }
+
+/* shell */
+.app { display: flex; min-height: 100vh; }
+.sidebar { width: 236px; background: var(--teal); color: #e8f0f0; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; }
+.brand { display: flex; gap: 10px; align-items: center; padding: 18px 16px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.brand .mark { width: 38px; height: 38px; border-radius: 10px; background: rgba(217,164,65,.16); color: var(--gold); display: grid; place-items: center; font-weight: 700; font-size: 19px; }
+.brand .bt strong { display: block; font-size: 14px; }
+.brand .bt small { color: rgba(255,255,255,.6); font-size: 11px; }
+#nav { padding: 10px 8px; overflow-y: auto; flex: 1; }
+#nav a { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 9px; color: #d7e3e3; text-decoration: none; font-size: 13.5px; margin-bottom: 2px; }
+#nav a:hover { background: rgba(255,255,255,.07); }
+#nav a.on { background: rgba(217,164,65,.16); color: #fff; font-weight: 600; }
+#nav .grp { font-size: 11px; color: rgba(255,255,255,.45); padding: 12px 11px 4px; }
+.side-foot { padding: 12px 16px; font-size: 11px; color: rgba(255,255,255,.5); border-top: 1px solid rgba(255,255,255,.08); }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.topbar { height: 60px; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 20px; position: sticky; top: 0; z-index: 5; }
+.topbar h2 { font-size: 17px; margin: 0; color: var(--teal); }
+.pill { background: #f1f6f6; color: var(--teal2); border-radius: 999px; padding: 4px 12px; font-size: 12px; }
+.content { padding: 20px; max-width: 1500px; width: 100%; }
+
+/* cards */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.card .k { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.card .v { font-size: 21px; font-weight: 700; color: var(--teal); }
+.card .v.small { font-size: 17px; }
+.card.gold .v { color: #a5761f; }
+.card.red .v { color: var(--red); }
+.card.green .v { color: var(--green); }
+
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
+.panel-head { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line); }
+.panel-head h3 { margin: 0; font-size: 15px; color: var(--teal); }
+.panel-body { padding: 16px; }
+.panel-body.p0 { padding: 0; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff; color: var(--text); padding: 8px 14px; border-radius: 9px; font: inherit; font-size: 13.5px; cursor: pointer; }
+.btn:hover { border-color: #c8d3d9; background: #fafcfc; }
+.btn.primary { background: var(--teal); color: #fff; border-color: var(--teal); }
+.btn.primary:hover { background: var(--teal2); }
+.btn.gold { background: var(--gold); color: #3a2a00; border-color: var(--gold); font-weight: 600; }
+.btn.danger { color: var(--red); border-color: #f0d3ce; background: #fff7f6; }
+.btn.sm { padding: 5px 10px; font-size: 12.5px; }
+.btn.ghost { background: transparent; }
+.btn.wide { width: 100%; justify-content: center; margin-top: 16px; padding: 11px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.only-mobile { display: none; }
+
+/* tables */
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: right; background: #f7fafb; color: var(--muted); font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 10px 12px; border-bottom: 1px solid #eef2f4; vertical-align: middle; }
+tbody tr:hover td { background: #fbfdfd; }
+tr.total td { background: #fbf5e8; font-weight: 700; border-top: 1px solid var(--gold); }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.neg { color: var(--red); }
+.pos { color: var(--green); }
+.tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; background: #eef4f4; color: var(--teal2); }
+.tag.warn { background: #fdeeec; color: var(--red); }
+.tag.ok { background: #eaf6ee; color: var(--green); }
+.clickable { cursor: pointer; }
+
+/* forms */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 14px; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field label { font-size: 12.5px; color: var(--muted); }
+input, select, textarea {
+  font: inherit; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; background: #fff; width: 100%;
+}
+input:focus, select:focus, textarea:focus { outline: 2px solid rgba(217,164,65,.3); border-color: var(--gold); }
+input[readonly] { background: #f7f9fa; color: var(--muted); }
+textarea { min-height: 64px; resize: vertical; }
+.row-line { display: flex; gap: 8px; align-items: center; }
+.inline-form { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+.hint { font-size: 12px; color: var(--muted); }
+.section-title { font-size: 14px; color: var(--teal); margin: 18px 0 10px; font-weight: 700; }
+.tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+.tabs button { border: 1px solid var(--line); background: #fff; padding: 7px 14px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px; }
+.tabs button.on { background: var(--teal); color: #fff; border-color: var(--teal); }
+
+/* modal */
+.modal { position: fixed; inset: 0; background: rgba(12,30,31,.45); display: grid; place-items: center; z-index: 50; padding: 20px; }
+.modal-box { background: #fff; border-radius: 14px; width: 720px; max-width: 96vw; max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+.modal-head { display: flex; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.modal-head h3 { margin: 0; font-size: 16px; color: var(--teal); }
+.modal-head .x { margin-right: auto; border: 0; background: transparent; font-size: 22px; cursor: pointer; color: var(--muted); }
+.modal-body { padding: 18px; overflow-y: auto; }
+
+.toast { position: fixed; bottom: 24px; right: 24px; background: var(--teal); color: #fff; padding: 12px 18px; border-radius: 10px; z-index: 100; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+.toast.bad { background: var(--red); }
+
+/* misc */
+.empty { padding: 28px; text-align: center; color: var(--muted); }
+.kv { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; font-size: 13.5px; }
+.kv .k { color: var(--muted); }
+.breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px,1fr)); gap: 10px; }
+.stat { background: #f7fafb; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.stat .k { font-size: 12px; color: var(--muted); }
+.stat .v { font-weight: 700; font-size: 16px; color: var(--teal); }
+.line-editor td { padding: 6px 8px; }
+.line-editor input, .line-editor select { padding: 6px 8px; }
+.print-head { display: none; }
+
+@media (max-width: 900px) {
+  .sidebar { position: fixed; right: 0; z-index: 40; transform: translateX(100%); transition: transform .2s; }
+  .sidebar.open { transform: none; }
+  .only-mobile { display: inline-flex; }
+  .content { padding: 12px; }
+}
+
+@media print {
+  .sidebar, .topbar, .tabs, .no-print, .btn { display: none !important; }
+  body { background: #fff; }
+  .content { padding: 0; max-width: none; }
+  .panel { border: 0; }
+  .print-head { display: block; text-align: center; margin-bottom: 12px; }
+  .print-head h1 { font-size: 18px; margin: 0 0 2px; color: #000; }
+  .print-head p { margin: 0; font-size: 12px; color: #555; }
+  th { background: #eee !important; color: #000; }
+  table { font-size: 11.5px; }
+}
+</style>
+</head>
+<body>
+
+<div id="gate" class="gate">
+  <div class="gate-box">
+    <div class="gate-mark">ز</div>
+    <h1 id="gate-title">نظام إدارة المشروع</h1>
+    <p class="muted" id="gate-sub">شراء وتعبئة وتوزيع الزيت والسكر</p>
+    <div id="gate-setup" class="hidden">
+      <label>اسم الشركة</label>
+      <input id="su-company" placeholder="مثال: مؤسسة النور للتجارة">
+      <label>كلمة المرور (٤ أحرف على الأقل)</label>
+      <input id="su-pass" type="password" placeholder="••••••">
+      <label>تأكيد كلمة المرور</label>
+      <input id="su-pass2" type="password" placeholder="••••••">
+      <button class="btn primary wide" id="su-btn">بدء الاستخدام</button>
+    </div>
+    <div id="gate-login">
+      <label>كلمة المرور</label>
+      <input id="lg-pass" type="password" placeholder="••••••" autocomplete="current-password">
+      <button class="btn primary wide" id="lg-btn">دخول</button>
+    </div>
+    <p class="err" id="gate-err"></p>
+  </div>
+</div>
+
+<div id="app" class="app hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="mark">ز</div>
+      <div class="bt"><strong id="brand-name">المشروع</strong><small>شراء وتعبئة وتوزيع</small></div>
+    </div>
+    <nav id="nav"></nav>
+    <div class="side-foot">بياناتك محفوظة على هذا الجهاز فقط</div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <button class="btn ghost sm only-mobile" id="menu-btn">☰</button>
+      <h2 id="page-title">الرئيسية</h2>
+      <div class="spacer"></div>
+      <span class="pill" id="cost-method"></span>
+      <button class="btn ghost sm" id="logout-btn">خروج</button>
+    </header>
+    <main class="content" id="view"></main>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden"><div class="modal-box"><div class="modal-head"><h3 id="modal-title"></h3><button class="x" id="modal-x">×</button></div><div class="modal-body" id="modal-body"></div></div></div>
+<div id="toast" class="toast hidden"></div>
+
+<script>'use strict';
+
+const S = { settings: {}, items: [], suppliers: [], customers: [], reportList: [] };
+const $ = s => document.querySelector(s);
+const el = (id) => document.getElementById(id);
+const CUR = () => S.settings.currency || 'ج.م';
+const n2 = n => Math.round((Number(n) || 0) * 100) / 100;
+const fmt = n => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const money = n => fmt(n) + ' ' + CUR();
+const dt = iso => (iso || '').slice(0, 10);
+const today = () => new Date().toISOString().slice(0, 10);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10); };
+
+async function api(path, opts) {
+  const o = Object.assign({ headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin' }, opts || {});
+  if (o.body && typeof o.body !== 'string') o.body = JSON.stringify(o.body);
+  const r = await fetch('/api' + path, o);
+  let data = null;
+  try { data = await r.json(); } catch (e) { data = {}; }
+  if (!r.ok) throw new Error(data.error || 'حدث خطأ');
+  return data;
+}
+
+function toast(msg, bad) {
+  const t = el('toast');
+  t.textContent = msg;
+  t.className = 'toast' + (bad ? ' bad' : '');
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.classList.add('hidden'), 3200);
+}
+
+function openModal(title, html, onMount) {
+  el('modal-title').textContent = title;
+  el('modal-body').innerHTML = html;
+  el('modal').classList.remove('hidden');
+  if (onMount) onMount(el('modal-body'));
+}
+function closeModal() { el('modal').classList.add('hidden'); }
+el('modal-x').onclick = closeModal;
+el('modal').onclick = e => { if (e.target.id === 'modal') closeModal(); };
+
+/* ---------------------------------------------------------------- gate */
+async function boot() {
+  const me = await api('/me');
+  if (!me.setupDone) {
+    el('gate-setup').classList.remove('hidden');
+    el('gate-login').classList.add('hidden');
+    el('su-btn').onclick = doSetup;
+    el('su-pass2').onkeydown = e => { if (e.key === 'Enter') doSetup(); };
+  } else {
+    el('gate-login').classList.remove('hidden');
+    el('lg-btn').onclick = doLogin;
+    el('lg-pass').onkeydown = e => { if (e.key === 'Enter') doLogin(); };
+    el('lg-pass').focus();
+  }
+  if (me.loggedIn) start();
+}
+
+async function doSetup() {
+  const companyName = el('su-company').value.trim();
+  const p1 = el('su-pass').value, p2 = el('su-pass2').value;
+  if (!companyName) return (el('gate-err').textContent = 'اكتب اسم الشركة');
+  if (p1.length < 4) return (el('gate-err').textContent = 'كلمة المرور ٤ أحرف على الأقل');
+  if (p1 !== p2) return (el('gate-err').textContent = 'كلمتا المرور غير متطابقتين');
+  try { await api('/setup', { method: 'POST', body: { companyName, password: p1 } }); start(); }
+  catch (e) { el('gate-err').textContent = e.message; }
+}
+
+async function doLogin() {
+  try { await api('/login', { method: 'POST', body: { password: el('lg-pass').value } }); start(); }
+  catch (e) { el('gate-err').textContent = e.message; }
+}
+
+el('logout-btn').onclick = async () => { await api('/logout', { method: 'POST' }); location.reload(); };
+
+/* ---------------------------------------------------------------- shell */
+const NAV = [
+  { grp: '' },
+  { id: 'dashboard', label: 'الرئيسية', icon: '▦' },
+  { grp: 'الشراء والمخزون' },
+  { id: 'purchases', label: 'المشتريات', icon: '⭳' },
+  { id: 'suppliers', label: 'الموردون', icon: '👤' },
+  { id: 'raw', label: 'الخامات', icon: '▤' },
+  { id: 'stock', label: 'المخازن والحركة', icon: '⇄' },
+  { id: 'stocktake', label: 'الجرد والتسويات', icon: '⚖' },
+  { grp: 'الإنتاج' },
+  { id: 'production', label: 'أوامر الإنتاج', icon: '⚙' },
+  { id: 'finished', label: 'المنتجات النهائية', icon: '📦' },
+  { id: 'recipes', label: 'وصفات الإنتاج', icon: '📝' },
+  { grp: 'البيع' },
+  { id: 'sales', label: 'المبيعات', icon: '⭱' },
+  { id: 'customers', label: 'العملاء', icon: '👥' },
+  { grp: 'الحسابات' },
+  { id: 'treasury', label: 'الخزينة', icon: '💵' },
+  { id: 'expenses', label: 'المصروفات', icon: '🧾' },
+  { id: 'reports', label: 'التقارير', icon: '📊' },
+  { id: 'settings', label: 'الإعدادات والنسخ الاحتياطي', icon: '⚙' },
+];
+
+function renderNav() {
+  el('nav').innerHTML = NAV.map(n => n.grp !== undefined
+    ? `<div class="grp">${esc(n.grp)}</div>`
+    : `<a href="#/${n.id}" data-route="${n.id}"><span>${n.icon}</span>${esc(n.label)}</a>`).join('');
+}
+
+async function start() {
+  el('gate').classList.add('hidden');
+  el('app').classList.remove('hidden');
+  await refresh();
+  renderNav();
+  if (!location.hash) location.hash = '#/dashboard';
+  route();
+  window.addEventListener('hashchange', route);
+  el('menu-btn').onclick = () => el('sidebar').classList.toggle('open');
+}
+
+async function refresh() {
+  const b = await api('/bootstrap');
+  S.settings = b.settings; S.items = b.items; S.suppliers = b.suppliers; S.customers = b.customers; S.reportList = b.reportList;
+  el('brand-name').textContent = S.settings.companyName || 'المشروع';
+  el('cost-method').textContent = S.settings.costingMethod === 'fifo' ? 'التقييم: FIFO' : 'التقييم: متوسط مرجح';
+}
+
+const TITLES = { dashboard: 'الرئيسية', purchases: 'المشتريات', suppliers: 'الموردون', raw: 'الخامات', stock: 'المخازن وحركة الأصناف', stocktake: 'الجرد والتسويات', production: 'أوامر الإنتاج', finished: 'المنتجات النهائية', recipes: 'وصفات الإنتاج', sales: 'المبيعات', customers: 'العملاء', treasury: 'الخزينة', expenses: 'المصروفات', reports: 'التقارير', settings: 'الإعدادات والنسخ الاحتياطي' };
+
+async function route() {
+  const hash = location.hash.replace(/^#\/?/, '') || 'dashboard';
+  const [path, arg] = hash.split('/');
+  document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.route === path));
+  el('sidebar').classList.remove('open');
+  el('page-title').textContent = TITLES[path] || '';
+  const view = el('view');
+  view.innerHTML = '<div class="empty">جارٍ التحميل…</div>';
+  try {
+    if (path === 'dashboard') return pageDashboard(view);
+    if (path === 'purchases') return arg === 'new' ? pagePurchaseForm(view) : pagePurchases(view);
+    if (path === 'suppliers') return arg ? pageSupplierStatement(view, arg) : pageSuppliers(view);
+    if (path === 'raw') return pageItems(view, 'raw');
+    if (path === 'finished') return pageItems(view, 'finished');
+    if (path === 'recipes') return pageRecipes(view, arg);
+    if (path === 'production') return arg === 'new' ? pageProductionForm(view) : arg ? pageProductionDetail(view, arg) : pageProduction(view);
+    if (path === 'stock') return pageStock(view, arg);
+    if (path === 'stocktake') return pageStocktake(view);
+    if (path === 'sales') return arg === 'new' ? pageSaleForm(view) : pageSales(view);
+    if (path === 'customers') return arg ? pageCustomerStatement(view, arg) : pageCustomers(view);
+    if (path === 'treasury') return pageTreasury(view);
+    if (path === 'expenses') return pageExpenses(view);
+    if (path === 'reports') return pageReports(view, arg);
+    if (path === 'settings') return pageSettings(view);
+    view.innerHTML = '<div class="empty">الصفحة غير موجودة</div>';
+  } catch (e) {
+    view.innerHTML = `<div class="panel"><div class="panel-body"><p class="err">${esc(e.message)}</p></div></div>`;
+  }
+}
+
+/* ---------------------------------------------------------------- dashboard */
+async function pageDashboard(view) {
+  const from = sessionStorage.getItem('dashFrom') || monthStart();
+  const to = sessionStorage.getItem('dashTo') || today();
+  const d = await api(`/dashboard?from=${from}&to=${to}`);
+  const card = (k, v, cls) => `<div class="card ${cls || ''}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+  view.innerHTML = `
+    <div class="panel no-print"><div class="panel-body inline-form">
+      <div class="field"><label>من</label><input type="date" id="d-from" value="${from}"></div>
+      <div class="field"><label>إلى</label><input type="date" id="d-to" value="${to}"></div>
+      <button class="btn primary" id="d-go">عرض</button>
+      <button class="btn" id="d-month">هذا الشهر</button>
+      <button class="btn" id="d-today">اليوم</button>
+    </div></div>
+    <div class="cards">
+      ${card('مبيعات الفترة', money(d.salesTotal))}
+      ${card('إجمالي الربح', money(d.grossProfit), 'green')}
+      ${card('المصروفات', money(d.expenses), 'red')}
+      ${card('صافي الربح', money(d.netProfit), 'gold')}
+      ${card('رصيد الخزينة', money(d.treasury))}
+      ${card('قيمة مخزن الخامات', money(d.stockValueRaw))}
+      ${card('قيمة المنتجات النهائية', money(d.stockValueFinished))}
+      ${card('مديونيات العملاء', money(d.customersDebt), 'red')}
+      ${card('مستحقات الموردين', money(d.suppliersDue), 'red')}
+      ${card('مبيعات اليوم', money(d.todaySales))}
+    </div>
+    <div class="cards">
+      ${card('منتجات نهائية', d.products)}
+      ${card('أصناف خامات', d.counts.items - d.products)}
+      ${card('عملاء', d.counts.customers)}
+      ${card('موردون', d.counts.suppliers)}
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>خامات قاربت على النفاد</h3><div class="spacer"></div><a class="btn sm" href="#/raw">كل الخامات</a></div>
+      <div class="panel-body p0">${d.lowStock.length ? `<table><thead><tr><th>الخامة</th><th>الرصيد</th><th>حد الطلب</th><th>الوحدة</th><th></th></tr></thead><tbody>
+        ${d.lowStock.map(i => `<tr><td>${esc(i.name)}</td><td class="num neg">${fmt(i.qty)}</td><td class="num">${fmt(i.minQty)}</td><td>${esc(i.unit)}</td><td><a class="btn sm" href="#/stock/${i.id}">حركتها</a></td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">كل الخامات فوق حد الطلب</div>'}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
+      <div class="panel"><div class="panel-head"><h3>آخر أوامر الإنتاج</h3></div><div class="panel-body p0">
+        ${d.recentProduction.length ? `<table><tbody>${d.recentProduction.map(p => `<tr><td>${esc(p.productName)}</td><td class="num">${fmt(p.actualQty)}</td><td class="num">${money(p.unitCost)}</td><td class="muted">${dt(p.date)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا يوجد إنتاج بعد</div>'}
+      </div></div>
+      <div class="panel"><div class="panel-head"><h3>آخر فواتير الشراء</h3></div><div class="panel-body p0">
+        ${d.recentPurchases.length ? `<table><tbody>${d.recentPurchases.map(p => `<tr><td>${esc(p.supplierName)}</td><td class="num">${money(p.total)}</td><td class="muted">${dt(p.date)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا يوجد شراء بعد</div>'}
+      </div></div>
+      <div class="panel"><div class="panel-head"><h3>آخر فواتير البيع</h3></div><div class="panel-body p0">
+        ${d.recentSales.length ? `<table><tbody>${d.recentSales.map(s => `<tr><td>${esc(s.customerName)}</td><td class="num">${money(s.total)}</td><td class="muted">${dt(s.date)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا يوجد بيع بعد</div>'}
+      </div></div>
+    </div>`;
+  el('d-go').onclick = () => {
+    sessionStorage.setItem('dashFrom', el('d-from').value);
+    sessionStorage.setItem('dashTo', el('d-to').value);
+    route();
+  };
+  el('d-month').onclick = () => { sessionStorage.setItem('dashFrom', monthStart()); sessionStorage.setItem('dashTo', today()); route(); };
+  el('d-today').onclick = () => { sessionStorage.setItem('dashFrom', today()); sessionStorage.setItem('dashTo', today()); route(); };
+}
+
+/* ---------------------------------------------------------------- purchases */
+async function pagePurchases(view) {
+  const list = await api('/purchases');
+  const total = list.reduce((a, p) => a + p.total, 0);
+  const due = list.reduce((a, p) => a + (p.total - p.paid), 0);
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">عدد فواتير الشراء</div><div class="v">${list.length}</div></div>
+      <div class="card"><div class="k">إجمالي المشتريات</div><div class="v">${money(total)}</div></div>
+      <div class="card red"><div class="k">متبقي على الموردين</div><div class="v">${money(due)}</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>فواتير الشراء</h3><div class="spacer"></div><a class="btn primary" href="#/purchases/new">+ فاتورة شراء</a></div>
+      <div class="panel-body p0">
+        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المورد</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>
+        ${list.map(p => `<tr>
+          <td>${dt(p.date)}</td><td class="num">${esc(p.no)}</td><td>${esc(p.supplierName)}</td>
+          <td class="muted">${p.lines.map(l => esc(l.itemName)).join('، ')}</td>
+          <td class="num">${money(p.total)}</td><td class="num">${money(p.paid)}</td>
+          <td class="num ${p.total - p.paid > 0 ? 'neg' : ''}">${money(p.total - p.paid)}</td>
+          <td><button class="btn sm" data-view="${p.id}">عرض</button></td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد فواتير شراء. ابدأ بفاتورة جديدة.</div>'}
+      </div>
+    </div>`;
+  view.querySelectorAll('[data-view]').forEach(b => b.onclick = () => showPurchase(list.find(p => p.id === b.dataset.view)));
+}
+
+function showPurchase(p) {
+  openModal('فاتورة شراء ' + p.no, `
+    <div class="kv" style="margin-bottom:14px">
+      <div class="k">المورد</div><div>${esc(p.supplierName)}</div>
+      <div class="k">التاريخ</div><div>${dt(p.date)}</div>
+      <div class="k">طريقة الدفع</div><div>${esc(p.method)}</div>
+      <div class="k">ملاحظات</div><div>${esc(p.notes || '-')}</div>
+    </div>
+    <table><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th><th>تكلفة الوحدة بعد النقل</th></tr></thead><tbody>
+    ${p.lines.map(l => `<tr><td>${esc(l.itemName)}</td><td class="num">${fmt(l.qty)} ${esc(l.unit)}</td><td class="num">${money(l.unitPrice)}</td><td class="num">${money(l.lineTotal)}</td><td class="num">${money(l.unitCost)}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="breakdown" style="margin-top:14px">
+      <div class="stat"><div class="k">قيمة الأصناف</div><div class="v">${money(p.gross)}</div></div>
+      <div class="stat"><div class="k">نقل وتحميل</div><div class="v">${money(p.transport + p.loading)}</div></div>
+      <div class="stat"><div class="k">الإجمالي</div><div class="v">${money(p.total)}</div></div>
+      <div class="stat"><div class="k">المدفوع</div><div class="v">${money(p.paid)}</div></div>
+      <div class="stat"><div class="k">المتبقي</div><div class="v neg">${money(p.total - p.paid)}</div></div>
+    </div>
+    <div class="row-line no-print" style="margin-top:16px"><button class="btn" id="p-print">طباعة</button><button class="btn danger" id="p-del">حذف الفاتورة</button></div>`,
+    body => {
+      body.querySelector('#p-print').onclick = () => printBlock('فاتورة شراء ' + p.no, body.innerHTML);
+      body.querySelector('#p-del').onclick = async () => {
+        if (!confirm('حذف الفاتورة وإرجاع أثرها على المخزون؟')) return;
+        try { await api('/purchases/' + p.id, { method: 'DELETE' }); closeModal(); await refresh(); route(); toast('تم حذف الفاتورة'); }
+        catch (e) { toast(e.message, true); }
+      };
+    });
+}
+
+async function pagePurchaseForm(view) {
+  const raws = S.items.filter(i => i.kind === 'raw');
+  view.innerHTML = `
+    <div class="panel"><div class="panel-head"><h3>فاتورة شراء جديدة</h3><div class="spacer"></div><a class="btn" href="#/purchases">رجوع</a></div>
+    <div class="panel-body">
+      <div class="form-grid">
+        <div class="field"><label>المورد</label><div class="row-line"><select id="f-supplier">${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select><button class="btn sm" id="f-newsupp">+</button></div></div>
+        <div class="field"><label>التاريخ</label><input type="date" id="f-date" value="${today()}"></div>
+        <div class="field"><label>طريقة الدفع</label><select id="f-method"><option>نقدي</option><option>آجل</option><option>تحويل بنكي</option><option>شيك</option></select></div>
+        <div class="field"><label>تاريخ الاستحقاق</label><input type="date" id="f-due"></div>
+      </div>
+      <div class="section-title">الأصناف</div>
+      <table class="line-editor"><thead><tr><th style="width:34%">الخامة</th><th>الكمية</th><th>الوحدة</th><th>سعر الوحدة</th><th>الإجمالي</th><th></th></tr></thead><tbody id="f-lines"></tbody></table>
+      <button class="btn sm" id="f-addline" style="margin-top:8px">+ سطر</button>
+      <div class="form-grid" style="margin-top:18px">
+        <div class="field"><label>مصاريف نقل</label><input type="number" id="f-transport" value="0" step="any"></div>
+        <div class="field"><label>مصاريف تحميل</label><input type="number" id="f-loading" value="0" step="any"></div>
+        <div class="field"><label>خصم على الفاتورة</label><input type="number" id="f-discount" value="0" step="any"></div>
+        <div class="field"><label>المبلغ المدفوع</label><input type="number" id="f-paid" value="0" step="any"></div>
+      </div>
+      <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:10px"><input type="checkbox" id="f-dist" checked style="width:auto"> توزيع مصاريف النقل والتحميل على تكلفة الأصناف (تكلفة وصول حقيقية)</label>
+      <div class="field" style="margin-top:12px"><label>ملاحظات</label><textarea id="f-notes"></textarea></div>
+      <div class="breakdown" style="margin-top:16px">
+        <div class="stat"><div class="k">قيمة الأصناف</div><div class="v" id="t-gross">0</div></div>
+        <div class="stat"><div class="k">الإجمالي</div><div class="v" id="t-total">0</div></div>
+        <div class="stat"><div class="k">المتبقي</div><div class="v" id="t-rem">0</div></div>
+      </div>
+      <div class="row-line" style="margin-top:18px"><button class="btn primary" id="f-save">حفظ الفاتورة وترحيلها للمخزن</button></div>
+    </div></div>`;
+
+  const linesBody = el('f-lines');
+  function addLine(itemId) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><select class="l-item">${raws.map(i => `<option value="${i.id}" ${i.id === itemId ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select></td>
+      <td><input class="l-qty" type="number" step="any" value="1"></td>
+      <td class="l-unit muted"></td>
+      <td><input class="l-price" type="number" step="any" value="0"></td>
+      <td class="l-total num">0</td>
+      <td><button class="btn sm danger l-del">×</button></td>`;
+    linesBody.appendChild(tr);
+    const upd = () => {
+      const it = raws.find(i => i.id === tr.querySelector('.l-item').value);
+      tr.querySelector('.l-unit').textContent = it ? it.unit : '';
+      const t = (Number(tr.querySelector('.l-qty').value) || 0) * (Number(tr.querySelector('.l-price').value) || 0);
+      tr.querySelector('.l-total').textContent = fmt(t);
+      totals();
+    };
+    tr.querySelectorAll('input,select').forEach(x => x.oninput = upd);
+    tr.querySelector('.l-del').onclick = () => { tr.remove(); totals(); };
+    upd();
+  }
+  function totals() {
+    let gross = 0;
+    linesBody.querySelectorAll('tr').forEach(tr => {
+      gross += (Number(tr.querySelector('.l-qty').value) || 0) * (Number(tr.querySelector('.l-price').value) || 0);
+    });
+    const extras = (Number(el('f-transport').value) || 0) + (Number(el('f-loading').value) || 0);
+    const disc = Number(el('f-discount').value) || 0;
+    const total = gross + extras - disc;
+    const paid = Number(el('f-paid').value) || 0;
+    el('t-gross').textContent = money(gross);
+    el('t-total').textContent = money(total);
+    el('t-rem').textContent = money(total - paid);
+  }
+  ['f-transport', 'f-loading', 'f-discount', 'f-paid'].forEach(id => el(id).oninput = totals);
+  el('f-addline').onclick = () => addLine();
+  el('f-newsupp').onclick = () => {
+    openModal('مورد جديد', `<div class="field"><label>اسم المورد</label><input id="ns-name"></div>
+      <div class="field" style="margin-top:10px"><label>التليفون</label><input id="ns-phone"></div>
+      <button class="btn primary wide" id="ns-save">حفظ</button>`, body => {
+      body.querySelector('#ns-save').onclick = async () => {
+        try {
+          const s = await api('/suppliers', { method: 'POST', body: { name: body.querySelector('#ns-name').value, phone: body.querySelector('#ns-phone').value } });
+          S.suppliers.push(s);
+          el('f-supplier').innerHTML = S.suppliers.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+          el('f-supplier').value = s.id;
+          closeModal();
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+  };
+  if (!raws.length) {
+    view.querySelector('.panel-body').insertAdjacentHTML('afterbegin', '<p class="err">أضف أصناف الخامات أولاً من صفحة الخامات.</p>');
+  }
+  if (!S.suppliers.length) view.querySelector('.panel-body').insertAdjacentHTML('afterbegin', '<p class="err">أضف مورداً أولاً.</p>');
+  addLine();
+
+  el('f-save').onclick = async () => {
+    const lines = [...linesBody.querySelectorAll('tr')].map(tr => ({
+      itemId: tr.querySelector('.l-item').value,
+      qty: Number(tr.querySelector('.l-qty').value),
+      unitPrice: Number(tr.querySelector('.l-price').value)
+    })).filter(l => l.itemId && l.qty > 0);
+    if (!lines.length) return toast('أضف صنفاً واحداً على الأقل', true);
+    try {
+      const p = await api('/purchases', { method: 'POST', body: {
+        supplierId: el('f-supplier').value, date: el('f-date').value, method: el('f-method').value,
+        dueDate: el('f-due').value || null, lines,
+        transport: Number(el('f-transport').value) || 0, loading: Number(el('f-loading').value) || 0,
+        discount: Number(el('f-discount').value) || 0, paid: Number(el('f-paid').value) || 0,
+        distributeExtras: el('f-dist').checked, notes: el('f-notes').value
+      } });
+      await refresh();
+      toast('تم حفظ الفاتورة ' + p.no);
+      location.hash = '#/purchases';
+      showPurchase(p);
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+/* ---------------------------------------------------------------- suppliers */
+async function pageSuppliers(view) {
+  const rows = await Promise.all(S.suppliers.map(async s => {
+    const st = await api('/statements/supplier/' + s.id);
+    const bought = st.rows.filter(r => r.type === 'فاتورة شراء').reduce((a, r) => a + r.credit, 0);
+    return { s, bal: st.balance, bought };
+  }));
+  view.innerHTML = `
+    <div class="panel">
+      <div class="panel-head"><h3>الموردون</h3><div class="spacer"></div><button class="btn primary" id="add-sup">+ مورد جديد</button></div>
+      <div class="panel-body p0">
+        ${rows.length ? `<table><thead><tr><th>المورد</th><th>التليفون</th><th>إجمالي المشتريات</th><th>المستحق</th><th></th></tr></thead><tbody>
+        ${rows.map(({ s, bal, bought }) => `<tr><td>${esc(s.name)}</td><td class="num">${esc(s.phone || '-')}</td>
+          <td class="num">${money(bought)}</td><td class="num neg">${money(bal)}</td>
+          <td><a class="btn sm" href="#/suppliers/${s.id}">كشف الحساب</a></td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا يوجد موردون بعد</div>'}
+      </div>
+    </div>`;
+  el('add-sup').onclick = () => supplierModal();
+}
+
+function supplierModal(s) {
+  openModal(s ? 'تعديل مورد' : 'مورد جديد', `
+    <div class="form-grid">
+      <div class="field"><label>الاسم</label><input id="m-name" value="${s ? esc(s.name) : ''}"></div>
+      <div class="field"><label>التليفون</label><input id="m-phone" value="${s ? esc(s.phone || '') : ''}"></div>
+      <div class="field"><label>العنوان</label><input id="m-addr" value="${s ? esc(s.address || '') : ''}"></div>
+      <div class="field"><label>رصيد افتتاحي (مستحق له)</label><input id="m-open" type="number" step="any" value="${s ? s.opening || 0 : 0}"></div>
+    </div>
+    <div class="field" style="margin-top:10px"><label>ملاحظات</label><textarea id="m-notes">${s ? esc(s.notes || '') : ''}</textarea></div>
+    <button class="btn primary wide" id="m-save">حفظ</button>`, body => {
+    body.querySelector('#m-save').onclick = async () => {
+      const data = { name: body.querySelector('#m-name').value, phone: body.querySelector('#m-phone').value, address: body.querySelector('#m-addr').value, opening: Number(body.querySelector('#m-open').value) || 0, notes: body.querySelector('#m-notes').value };
+      try {
+        if (s) await api('/suppliers/' + s.id, { method: 'PUT', body: data });
+        else await api('/suppliers', { method: 'POST', body: data });
+        closeModal(); await refresh(); route(); toast('تم الحفظ');
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+async function pageSupplierStatement(view, id) {
+  const st = await api('/statements/supplier/' + id);
+  view.innerHTML = `
+    <div class="panel">
+      <div class="panel-head"><h3>كشف حساب: ${esc(st.party.name)}</h3><div class="spacer"></div>
+        <button class="btn sm" id="s-pay">تسجيل سداد</button><button class="btn sm" id="s-print">طباعة</button><a class="btn sm" href="#/suppliers">رجوع</a></div>
+      <div class="panel-body p0" id="s-body">
+        <div class="print-head"><h1>${esc(S.settings.companyName || '')}</h1><p>كشف حساب مورد: ${esc(st.party.name)}</p></div>
+        <table><thead><tr><th>التاريخ</th><th>البيان</th><th>المستند</th><th>مدفوع</th><th>مستحق</th><th>الرصيد</th></tr></thead><tbody>
+        ${st.rows.map(r => `<tr><td>${dt(r.date)}</td><td>${esc(r.type)}</td><td>${esc(r.ref)}</td><td class="num">${fmt(r.debit)}</td><td class="num">${fmt(r.credit)}</td><td class="num">${fmt(r.balance)}</td></tr>`).join('')}
+        <tr class="total"><td colspan="5">الرصيد المستحق</td><td class="num">${money(st.balance)}</td></tr>
+        </tbody></table>
+      </div>
+    </div>`;
+  el('s-print').onclick = () => printBlock('كشف حساب مورد', el('s-body').innerHTML);
+  el('s-pay').onclick = () => paymentModal('supplier', st.party);
+}
+
+/* ---------------------------------------------------------------- payments */
+function paymentModal(type, party) {
+  const isSup = type === 'supplier';
+  openModal(isSup ? 'سداد لمورد' : 'تحصيل من عميل', `
+    <div class="kv" style="margin-bottom:12px"><div class="k">${isSup ? 'المورد' : 'العميل'}</div><div>${esc(party.name)}</div></div>
+    <div class="form-grid">
+      <div class="field"><label>المبلغ</label><input id="pm-amount" type="number" step="any"></div>
+      <div class="field"><label>التاريخ</label><input id="pm-date" type="date" value="${today()}"></div>
+      <div class="field"><label>طريقة الدفع</label><select id="pm-method"><option>نقدي</option><option>تحويل بنكي</option><option>شيك</option></select></div>
+      <div class="field"><label>ملاحظات</label><input id="pm-notes"></div>
+    </div>
+    <button class="btn primary wide" id="pm-save">حفظ</button>`, body => {
+    body.querySelector('#pm-save').onclick = async () => {
+      try {
+        await api('/payments', { method: 'POST', body: {
+          type, partyId: party.id, amount: Number(body.querySelector('#pm-amount').value),
+          date: body.querySelector('#pm-date').value, method: body.querySelector('#pm-method').value, notes: body.querySelector('#pm-notes').value
+        } });
+        closeModal(); toast('تم تسجيل الحركة'); route();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+/* ---------------------------------------------------------------- print */
+function printBlock(title, innerHtml) {
+  const w = window.open('', '_blank');
+  w.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${esc(title)}</title>
+  <style>
+    body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;padding:24px;color:#111}
+    h1{font-size:20px;margin:0 0 2px}
+    table{width:100%;border-collapse:collapse;font-size:12px;margin-top:10px}
+    th,td{border-bottom:1px solid #ddd;padding:6px 8px;text-align:right}
+    th{background:#f2f2f2}
+    .total td{font-weight:700;background:#faf3e3}
+    .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;font-size:13px}
+    .k{color:#666}
+    .breakdown{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+    .stat{border:1px solid #ddd;border-radius:8px;padding:8px 12px;font-size:12px}
+    .stat .v{font-weight:700}
+    .muted{color:#777}
+    .neg{color:#c0392b}
+  </style></head><body>
+  <div style="text-align:center;margin-bottom:10px"><h1>${esc(S.settings.companyName || '')}</h1><p class="muted" style="margin:0">${esc(title)}</p></div>
+  ${innerHtml}
+  <script>window.onload=function(){window.print()}<\/script>
+  </body></html>`);
+  w.document.close();
+}
+
+/* ---------------------------------------------------------------- items */
+async function pageItems(view, kind) {
+  const isRaw = kind === 'raw';
+  const items = S.items.filter(i => i.kind === kind);
+  const recipes = isRaw ? [] : await api('/recipes');
+  const recipeOf = id => recipes.filter(r => r.productId === id && r.active).sort((a, b) => b.version - a.version)[0];
+  const totalValue = items.reduce((a, i) => a + (i.stockValue || 0), 0);
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">عدد ${isRaw ? 'الخامات' : 'المنتجات'}</div><div class="v">${items.length}</div></div>
+      <div class="card"><div class="k">قيمة المخزون</div><div class="v">${money(totalValue)}</div></div>
+      ${isRaw ? `<div class="card red"><div class="k">أصناف تحت حد الطلب</div><div class="v">${items.filter(i => i.qty <= (i.minQty || 0)).length}</div></div>`
+              : `<div class="card green"><div class="k">متوسط هامش الربح</div><div class="v">${avgMargin(items)}</div></div>`}
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>${isRaw ? 'أصناف الخامات ومستلزمات التعبئة' : 'المنتجات النهائية'}</h3><div class="spacer"></div>
+        <button class="btn primary" id="add-item">+ ${isRaw ? 'خامة' : 'منتج'} جديد</button></div>
+      <div class="panel-body p0">
+        ${items.length ? `<table><thead><tr>
+          <th>الكود</th><th>الاسم</th><th>الوحدة</th><th>الرصيد</th><th>${isRaw ? 'متوسط التكلفة' : 'التكلفة'}</th><th>قيمة المخزون</th>
+          ${isRaw ? '<th>حد الطلب</th><th>الحالة</th>' : '<th>سعر البيع</th><th>ربح الوحدة</th><th>الهامش</th><th>الوصفة</th>'}
+          <th></th></tr></thead><tbody>
+          ${items.map(i => {
+            const rec = isRaw ? null : recipeOf(i.id);
+            const profit = (i.salePrice || 0) - (i.avgCost || 0);
+            const margin = i.salePrice > 0 ? (profit / i.salePrice) * 100 : 0;
+            return `<tr>
+              <td class="muted">${esc(i.code || '-')}</td>
+              <td><strong>${esc(i.name)}</strong></td>
+              <td>${esc(i.unit)}</td>
+              <td class="num">${fmt(i.qty)}</td>
+              <td class="num">${money(i.avgCost)}</td>
+              <td class="num">${money(i.stockValue)}</td>
+              ${isRaw ? `<td class="num">${fmt(i.minQty)}</td><td>${i.qty <= (i.minQty || 0) ? '<span class="tag warn">ناقص</span>' : '<span class="tag ok">متاح</span>'}</td>`
+                      : `<td class="num">${money(i.salePrice)}</td><td class="num ${profit >= 0 ? 'pos' : 'neg'}">${money(profit)}</td><td class="num">${fmt(margin)}%</td>
+                         <td>${rec ? `<span class="tag">إصدار ${rec.version}</span>` : '<span class="tag warn">بدون وصفة</span>'}</td>`}
+              <td class="row-line">
+                ${isRaw ? `<a class="btn sm" href="#/stock/${i.id}">الحركة</a>`
+                        : `<a class="btn sm" href="#/recipes/${i.id}">الوصفة</a><a class="btn sm" href="#/production/new?p=${i.id}">إنتاج</a>`}
+                <button class="btn sm" data-edit="${i.id}">تعديل</button>
+              </td></tr>`;
+          }).join('')}
+        </tbody></table>` : `<div class="empty">لا توجد ${isRaw ? 'خامات' : 'منتجات'} بعد. ابدأ بالإضافة.</div>`}
+      </div>
+    </div>`;
+  el('add-item').onclick = () => itemModal(kind);
+  view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => itemModal(kind, S.items.find(i => i.id === b.dataset.edit)));
+}
+
+function avgMargin(items) {
+  const valid = items.filter(i => i.salePrice > 0);
+  if (!valid.length) return '-';
+  const m = valid.reduce((a, i) => a + ((i.salePrice - i.avgCost) / i.salePrice) * 100, 0) / valid.length;
+  return fmt(m) + '%';
+}
+
+function itemModal(kind, item) {
+  const isRaw = kind === 'raw';
+  const isNew = !item;
+  openModal(isNew ? (isRaw ? 'خامة جديدة' : 'منتج نهائي جديد') : 'تعديل ' + item.name, `
+    <div class="form-grid">
+      <div class="field"><label>الاسم</label><input id="i-name" value="${item ? esc(item.name) : ''}" placeholder="${isRaw ? 'مثال: زجاجة 1 لتر' : 'مثال: كرتونة زيت 1 لتر'}"></div>
+      <div class="field"><label>الكود (اختياري)</label><input id="i-code" value="${item ? esc(item.code || '') : ''}"></div>
+      <div class="field"><label>وحدة القياس</label><input id="i-unit" value="${item ? esc(item.unit || '') : (isRaw ? 'كجم' : 'كرتونة')}"></div>
+      ${isRaw
+        ? `<div class="field"><label>حد الطلب (تنبيه عند الوصول)</label><input id="i-min" type="number" step="any" value="${item ? item.minQty || 0 : 0}"></div>`
+        : `<div class="field"><label>سعر البيع</label><input id="i-price" type="number" step="any" value="${item ? item.salePrice || 0 : 0}"></div>`}
+    </div>
+    ${isNew ? `<div class="section-title">رصيد افتتاحي (اختياري)</div>
+      <div class="form-grid">
+        <div class="field"><label>الكمية</label><input id="i-openqty" type="number" step="any" value="0"></div>
+        <div class="field"><label>تكلفة الوحدة</label><input id="i-opencost" type="number" step="any" value="0"></div>
+      </div>` : `<p class="hint" style="margin-top:12px">الرصيد الحالي ${fmt(item.qty)} ${esc(item.unit)} — لتغييره استخدم صفحة الجرد والتسويات.</p>`}
+    <div class="field" style="margin-top:12px"><label>ملاحظات</label><textarea id="i-notes">${item ? esc(item.notes || '') : ''}</textarea></div>
+    <button class="btn primary wide" id="i-save">حفظ</button>`, body => {
+    body.querySelector('#i-save').onclick = async () => {
+      const data = {
+        name: body.querySelector('#i-name').value, code: body.querySelector('#i-code').value,
+        unit: body.querySelector('#i-unit').value, kind,
+        minQty: isRaw ? Number(body.querySelector('#i-min').value) || 0 : 0,
+        salePrice: isRaw ? 0 : Number(body.querySelector('#i-price').value) || 0,
+        notes: body.querySelector('#i-notes').value
+      };
+      if (isNew) { data.openingQty = Number(body.querySelector('#i-openqty').value) || 0; data.openingCost = Number(body.querySelector('#i-opencost').value) || 0; }
+      try {
+        if (item) await api('/items/' + item.id, { method: 'PUT', body: data });
+        else await api('/items', { method: 'POST', body: data });
+        closeModal(); await refresh(); route(); toast('تم الحفظ');
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+/* ---------------------------------------------------------------- recipes */
+async function pageRecipes(view, productId) {
+  const recipes = await api('/recipes');
+  const products = S.items.filter(i => i.kind === 'finished');
+  if (productId) return recipeEditor(view, productId, recipes);
+  view.innerHTML = `
+    <div class="panel">
+      <div class="panel-head"><h3>وصفات الإنتاج</h3><div class="spacer"></div></div>
+      <div class="panel-body">
+        <p class="hint">لكل منتج وصفة تحدد مكونات الوحدة الواحدة. تعديل الوصفة ينشئ إصداراً جديداً، وأوامر الإنتاج القديمة تحتفظ بأسعارها ووصفتها كما كانت.</p>
+      </div>
+      <div class="panel-body p0">
+        ${products.length ? `<table><thead><tr><th>المنتج</th><th>الإصدار الحالي</th><th>عدد المكونات</th><th>التكلفة التقديرية</th><th>سعر البيع</th><th>الربح</th><th></th></tr></thead><tbody>
+        ${products.map(p => {
+          const rec = recipes.filter(r => r.productId === p.id && r.active).sort((a, b) => b.version - a.version)[0];
+          const est = rec ? rec.components.reduce((a, c) => {
+            const it = S.items.find(i => i.id === c.itemId);
+            return a + (it ? c.qty * (it.avgCost || 0) : 0);
+          }, 0) + (rec.laborPerUnit || 0) + (rec.overheadPerUnit || 0) + (rec.extraPerUnit || 0) : 0;
+          return `<tr><td><strong>${esc(p.name)}</strong></td>
+            <td>${rec ? `<span class="tag">إصدار ${rec.version}</span>` : '<span class="tag warn">بدون وصفة</span>'}</td>
+            <td class="num">${rec ? rec.components.length : 0}</td>
+            <td class="num">${rec ? money(est) : '-'}</td>
+            <td class="num">${money(p.salePrice)}</td>
+            <td class="num ${p.salePrice - est >= 0 ? 'pos' : 'neg'}">${rec ? money(p.salePrice - est) : '-'}</td>
+            <td><a class="btn sm" href="#/recipes/${p.id}">${rec ? 'تعديل الوصفة' : 'إنشاء وصفة'}</a></td></tr>`;
+        }).join('')}
+        </tbody></table>` : '<div class="empty">أضف منتجاً نهائياً أولاً من صفحة المنتجات النهائية.</div>'}
+      </div>
+    </div>`;
+}
+
+async function recipeEditor(view, productId, recipes) {
+  const product = S.items.find(i => i.id === productId);
+  if (!product) { view.innerHTML = '<div class="empty">المنتج غير موجود</div>'; return; }
+  const versions = recipes.filter(r => r.productId === productId).sort((a, b) => b.version - a.version);
+  const current = versions.find(r => r.active) || versions[0];
+  const raws = S.items.filter(i => i.kind === 'raw');
+  view.innerHTML = `
+    <div class="panel">
+      <div class="panel-head"><h3>وصفة إنتاج: ${esc(product.name)}</h3><div class="spacer"></div>
+        <a class="btn" href="#/recipes">رجوع</a></div>
+      <div class="panel-body">
+        ${current ? `<p class="hint">الإصدار الحالي: ${current.version} — أي تعديل ينشئ إصداراً جديداً ويحفظ القديم.</p>` : '<p class="hint">لا توجد وصفة بعد. حدد مكونات الوحدة الواحدة ثم احفظ.</p>'}
+        <div class="section-title">مكونات الوحدة الواحدة (${esc(product.unit || 'وحدة')})</div>
+        <table class="line-editor"><thead><tr><th style="width:40%">الخامة</th><th>الكمية للوحدة</th><th>الوحدة</th><th>تكلفة الوحدة الآن</th><th>التكلفة</th><th></th></tr></thead><tbody id="r-lines"></tbody></table>
+        <button class="btn sm" id="r-add" style="margin-top:8px">+ مكون</button>
+        <div class="section-title">تكاليف إضافية للوحدة الواحدة</div>
+        <div class="form-grid">
+          <div class="field"><label>عمالة</label><input id="r-labor" type="number" step="any" value="${current ? current.laborPerUnit || 0 : 0}"></div>
+          <div class="field"><label>نصيب مصاريف التشغيل</label><input id="r-over" type="number" step="any" value="${current ? current.overheadPerUnit || 0 : 0}"></div>
+          <div class="field"><label>تكاليف أخرى</label><input id="r-extra" type="number" step="any" value="${current ? current.extraPerUnit || 0 : 0}"></div>
+        </div>
+        <div class="breakdown" style="margin-top:16px">
+          <div class="stat"><div class="k">تكلفة الخامات</div><div class="v" id="r-mat">0</div></div>
+          <div class="stat"><div class="k">تكلفة الوحدة</div><div class="v" id="r-total">0</div></div>
+          <div class="stat"><div class="k">سعر البيع</div><div class="v">${money(product.salePrice)}</div></div>
+          <div class="stat"><div class="k">ربح الوحدة</div><div class="v" id="r-profit">0</div></div>
+          <div class="stat"><div class="k">الهامش</div><div class="v" id="r-margin">0</div></div>
+        </div>
+        <div class="field" style="margin-top:14px"><label>ملاحظات</label><textarea id="r-note">${current ? esc(current.note || '') : ''}</textarea></div>
+        <button class="btn primary" id="r-save" style="margin-top:14px">حفظ الوصفة كإصدار جديد</button>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>إصدارات الوصفة</h3></div>
+      <div class="panel-body p0">
+        ${versions.length ? `<table><thead><tr><th>الإصدار</th><th>التاريخ</th><th>المكونات</th><th>الحالة</th></tr></thead><tbody>
+        ${versions.map(v => `<tr><td>${v.version}</td><td>${dt(v.createdAt)}</td><td class="muted">${v.components.map(c => { const it = S.items.find(i => i.id === c.itemId); return esc(it ? it.name : '') + ' × ' + fmt(c.qty); }).join('، ')}</td><td>${v.active ? '<span class="tag ok">الحالي</span>' : '<span class="tag">قديم</span>'}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد إصدارات</div>'}
+      </div>
+    </div>`;
+
+  const lines = el('r-lines');
+  function addLine(c) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><select class="c-item">${raws.map(i => `<option value="${i.id}" ${c && c.itemId === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select></td>
+      <td><input class="c-qty" type="number" step="any" value="${c ? c.qty : 1}"></td>
+      <td class="c-unit muted"></td>
+      <td class="c-cost num"></td>
+      <td class="c-total num"></td>
+      <td><button class="btn sm danger c-del">×</button></td>`;
+    lines.appendChild(tr);
+    const upd = () => {
+      const it = raws.find(i => i.id === tr.querySelector('.c-item').value);
+      tr.querySelector('.c-unit').textContent = it ? it.unit : '';
+      tr.querySelector('.c-cost').textContent = it ? money(it.avgCost) : '-';
+      const q = Number(tr.querySelector('.c-qty').value) || 0;
+      tr.querySelector('.c-total').textContent = it ? money(q * (it.avgCost || 0)) : '-';
+      calc();
+    };
+    tr.querySelectorAll('input,select').forEach(x => x.oninput = upd);
+    tr.querySelector('.c-del').onclick = () => { tr.remove(); calc(); };
+    upd();
+  }
+  function calc() {
+    let mat = 0;
+    lines.querySelectorAll('tr').forEach(tr => {
+      const it = raws.find(i => i.id === tr.querySelector('.c-item').value);
+      const q = Number(tr.querySelector('.c-qty').value) || 0;
+      if (it) mat += q * (it.avgCost || 0);
+    });
+    const extra = (Number(el('r-labor').value) || 0) + (Number(el('r-over').value) || 0) + (Number(el('r-extra').value) || 0);
+    const total = mat + extra;
+    el('r-mat').textContent = money(mat);
+    el('r-total').textContent = money(total);
+    el('r-profit').textContent = money(product.salePrice - total);
+    el('r-margin').textContent = product.salePrice > 0 ? fmt(((product.salePrice - total) / product.salePrice) * 100) + '%' : '-';
+  }
+  el('r-add').onclick = () => addLine();
+  ['r-labor', 'r-over', 'r-extra'].forEach(id => el(id).oninput = calc);
+  if (current && current.components.length) current.components.forEach(c => addLine(c));
+  else addLine();
+
+  el('r-save').onclick = async () => {
+    const components = [...lines.querySelectorAll('tr')].map(tr => ({
+      itemId: tr.querySelector('.c-item').value, qty: Number(tr.querySelector('.c-qty').value)
+    })).filter(c => c.itemId && c.qty > 0);
+    if (!components.length) return toast('أضف مكوناً واحداً على الأقل', true);
+    try {
+      await api('/recipes', { method: 'POST', body: {
+        productId, components,
+        laborPerUnit: Number(el('r-labor').value) || 0,
+        overheadPerUnit: Number(el('r-over').value) || 0,
+        extraPerUnit: Number(el('r-extra').value) || 0,
+        note: el('r-note').value
+      } });
+      toast('تم حفظ إصدار جديد من الوصفة'); route();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+/* ---------------------------------------------------------------- production */
+async function pageProduction(view) {
+  const list = await api('/production');
+  const totalCost = list.reduce((a, p) => a + p.totalCost, 0);
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">عدد أوامر الإنتاج</div><div class="v">${list.length}</div></div>
+      <div class="card"><div class="k">إجمالي تكلفة الإنتاج</div><div class="v">${money(totalCost)}</div></div>
+      <div class="card"><div class="k">الوحدات المنتجة</div><div class="v">${fmt(list.reduce((a, p) => a + p.actualQty, 0))}</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>أوامر الإنتاج</h3><div class="spacer"></div><a class="btn primary" href="#/production/new">+ أمر إنتاج</a></div>
+      <div class="panel-body p0">
+        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الأمر</th><th>المنتج</th><th>المخطط</th><th>المنتج فعلياً</th><th>تكلفة الخامات</th><th>إجمالي التكلفة</th><th>تكلفة الوحدة</th><th></th></tr></thead><tbody>
+        ${list.map(p => `<tr><td>${dt(p.date)}</td><td class="num">${esc(p.no)}</td><td>${esc(p.productName)}</td>
+          <td class="num">${fmt(p.plannedQty)}</td><td class="num">${fmt(p.actualQty)}</td>
+          <td class="num">${money(p.materialCost)}</td><td class="num">${money(p.totalCost)}</td><td class="num"><strong>${money(p.unitCost)}</strong></td>
+          <td><a class="btn sm" href="#/production/${p.id}">تفاصيل</a></td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد أوامر إنتاج بعد</div>'}
+      </div>
+    </div>`;
+}
+
+async function pageProductionForm(view) {
+  const products = S.items.filter(i => i.kind === 'finished');
+  const params = new URLSearchParams((location.hash.split('?')[1] || ''));
+  const preProduct = params.get('p') || (products[0] && products[0].id) || '';
+  if (!products.length) {
+    view.innerHTML = '<div class="panel"><div class="panel-body"><p class="err">أضف منتجاً نهائياً ووصفة إنتاج أولاً.</p><a class="btn" href="#/finished">المنتجات النهائية</a></div></div>';
+    return;
+  }
+  const recipes = await api('/recipes');
+  view.innerHTML = `
+    <div class="panel"><div class="panel-head"><h3>أمر إنتاج جديد</h3><div class="spacer"></div><a class="btn" href="#/production">رجوع</a></div>
+      <div class="panel-body">
+        <div class="form-grid">
+          <div class="field"><label>المنتج</label><select id="g-product">${products.map(p => `<option value="${p.id}" ${p.id === preProduct ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+          <div class="field"><label>عدد الوحدات المطلوبة</label><input id="g-qty" type="number" step="any" value="1"></div>
+          <div class="field"><label>التاريخ</label><input id="g-date" type="date" value="${today()}"></div>
+          <div class="field"><label>الكمية المنتجة فعلياً</label><input id="g-actual" type="number" step="any" placeholder="اتركه فارغاً إذا تساوت"></div>
+        </div>
+        <div class="section-title">العمالة والمصاريف</div>
+        <div class="form-grid">
+          <div class="field"><label>عدد العمال</label><input id="g-workers" type="number" step="any" value="0"></div>
+          <div class="field"><label>أجر اليوم للعامل</label><input id="g-wage" type="number" step="any" value="0"></div>
+          <div class="field"><label>أو مبلغ عمالة مباشر</label><input id="g-labor" type="number" step="any" placeholder="اختياري"></div>
+          <div class="field"><label>نصيب المصاريف للوحدة</label><input id="g-over" type="number" step="any" placeholder="من الوصفة"></div>
+          <div class="field"><label>تكاليف أخرى للوحدة</label><input id="g-extra" type="number" step="any" placeholder="من الوصفة"></div>
+        </div>
+        <div class="section-title">الهالك (اختياري)</div>
+        <table class="line-editor"><thead><tr><th style="width:36%">الخامة</th><th>الكمية</th><th>السبب</th><th></th></tr></thead><tbody id="g-waste"></tbody></table>
+        <button class="btn sm" id="g-addwaste" style="margin-top:8px">+ سطر هالك</button>
+        <div class="row-line" style="margin-top:18px">
+          <button class="btn primary" id="g-preview">معاينة الخامات والتكلفة</button>
+          <button class="btn gold" id="g-save" disabled>اعتماد الإنتاج</button>
+        </div>
+        <div id="g-result" style="margin-top:16px"></div>
+      </div>
+    </div>`;
+
+  const raws = S.items.filter(i => i.kind === 'raw');
+  const wasteBody = el('g-waste');
+  el('g-addwaste').onclick = () => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td><select class="w-item"><option value="">— اختر —</option>${raws.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select></td>
+      <td><input class="w-qty" type="number" step="any" value="0"></td>
+      <td><input class="w-reason" placeholder="كسر / تلف / سكب"></td>
+      <td><button class="btn sm danger w-del">×</button></td>`;
+    wasteBody.appendChild(tr);
+    tr.querySelector('.w-del').onclick = () => tr.remove();
+  };
+  const payload = () => ({
+    productId: el('g-product').value,
+    qty: Number(el('g-qty').value) || 0,
+    date: el('g-date').value,
+    actualQty: el('g-actual').value === '' ? null : Number(el('g-actual').value),
+    workers: Number(el('g-workers').value) || 0,
+    dayWage: Number(el('g-wage').value) || 0,
+    laborDirect: el('g-labor').value === '' ? null : Number(el('g-labor').value),
+    overheadPerUnit: el('g-over').value === '' ? null : Number(el('g-over').value),
+    extraPerUnit: el('g-extra').value === '' ? null : Number(el('g-extra').value),
+    waste: [...wasteBody.querySelectorAll('tr')].map(tr => ({
+      itemId: tr.querySelector('.w-item').value, qty: Number(tr.querySelector('.w-qty').value), reason: tr.querySelector('.w-reason').value
+    })).filter(w => w.itemId && w.qty > 0)
+  });
+
+  el('g-preview').onclick = async () => {
+    try {
+      const r = await api('/production/preview', { method: 'POST', body: payload() });
+      el('g-result').innerHTML = `
+        <div class="panel"><div class="panel-head"><h3>الخامات المطلوبة للإنتاج</h3></div>
+        <div class="panel-body p0"><table><thead><tr><th>الخامة</th><th>المطلوب</th><th>المتاح</th><th>تكلفة الوحدة</th><th>التكلفة</th><th>الحالة</th></tr></thead><tbody>
+        ${r.rows.map(x => `<tr><td>${esc(x.itemName)}</td><td class="num">${fmt(x.qty)} ${esc(x.unit || '')}</td><td class="num">${fmt(x.available)}</td>
+          <td class="num">${money(x.unitCost)}</td><td class="num">${money(x.cost)}</td>
+          <td>${x.shortage > 0 ? `<span class="tag warn">ناقص ${fmt(x.shortage)}</span>` : '<span class="tag ok">متاح</span>'}</td></tr>`).join('')}
+        </tbody></table></div>
+        <div class="panel-body"><div class="breakdown">
+          <div class="stat"><div class="k">تكلفة الخامات</div><div class="v">${money(r.materialCost)}</div></div>
+          <div class="stat"><div class="k">العمالة</div><div class="v">${money(r.labor)}</div></div>
+          <div class="stat"><div class="k">نصيب المصاريف</div><div class="v">${money(r.overhead)}</div></div>
+          <div class="stat"><div class="k">تكاليف أخرى</div><div class="v">${money(r.extra)}</div></div>
+          <div class="stat"><div class="k">إجمالي تكلفة الدفعة</div><div class="v">${money(r.total)}</div></div>
+          <div class="stat"><div class="k">تكلفة الوحدة</div><div class="v">${money(r.unitCost)}</div></div>
+          <div class="stat"><div class="k">سعر البيع</div><div class="v">${money(r.salePrice)}</div></div>
+          <div class="stat"><div class="k">ربح الوحدة</div><div class="v">${money(r.profit)}</div></div>
+          <div class="stat"><div class="k">الهامش</div><div class="v">${fmt(r.margin)}%</div></div>
+        </div></div></div>`;
+      el('g-save').disabled = false;
+    } catch (e) { toast(e.message, true); }
+  };
+
+  el('g-save').onclick = async () => {
+    try {
+      const o = await api('/production', { method: 'POST', body: payload() });
+      toast('تم إنشاء أمر الإنتاج ' + o.no);
+      await refresh();
+      location.hash = '#/production/' + o.id;
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+async function pageProductionDetail(view, id) {
+  const p = await api('/production/' + id);
+  const product = S.items.find(i => i.id === p.productId);
+  view.innerHTML = `
+    <div class="panel">
+      <div class="panel-head"><h3>أمر إنتاج ${esc(p.no)}</h3><div class="spacer"></div>
+        <button class="btn sm" id="pr-print">طباعة</button><a class="btn sm" href="#/production">رجوع</a></div>
+      <div class="panel-body" id="pr-body">
+        <div class="print-head"><h1>${esc(S.settings.companyName || '')}</h1><p>أمر إنتاج ${esc(p.no)}</p></div>
+        <div class="kv">
+          <div class="k">المنتج</div><div>${esc(p.productName)}</div>
+          <div class="k">التاريخ</div><div>${dt(p.date)}</div>
+          <div class="k">إصدار الوصفة</div><div>${p.recipeVersion}</div>
+          <div class="k">الكمية المخططة</div><div>${fmt(p.plannedQty)}</div>
+          <div class="k">الكمية المنتجة فعلياً</div><div>${fmt(p.actualQty)}</div>
+          <div class="k">تكلفة الوحدة</div><div><strong>${money(p.unitCost)}</strong></div>
+        </div>
+        <div class="section-title">الخامات المستهلكة</div>
+        <table><thead><tr><th>الخامة</th><th>الكمية</th><th>تكلفة الوحدة</th><th>التكلفة</th></tr></thead><tbody>
+        ${p.components.map(c => `<tr><td>${esc(c.itemName)}</td><td class="num">${fmt(c.qty)} ${esc(c.unit || '')}</td><td class="num">${money(c.unitCost)}</td><td class="num">${money(c.cost)}</td></tr>`).join('')}
+        </tbody></table>
+        ${p.waste && p.waste.length ? `<div class="section-title">الهالك</div><table><thead><tr><th>الخامة</th><th>الكمية</th><th>القيمة</th><th>السبب</th></tr></thead><tbody>
+          ${p.waste.map(w => `<tr><td>${esc(w.itemName)}</td><td class="num">${fmt(w.qty)}</td><td class="num">${money(w.cost)}</td><td>${esc(w.reason)}</td></tr>`).join('')}</tbody></table>` : ''}
+        <div class="breakdown" style="margin-top:16px">
+          <div class="stat"><div class="k">تكلفة الخامات</div><div class="v">${money(p.materialCost)}</div></div>
+          <div class="stat"><div class="k">العمالة</div><div class="v">${money(p.laborCost)}</div></div>
+          <div class="stat"><div class="k">نصيب المصاريف</div><div class="v">${money(p.overheadCost)}</div></div>
+          <div class="stat"><div class="k">تكاليف أخرى</div><div class="v">${money(p.extraCost)}</div></div>
+          <div class="stat"><div class="k">الهالك</div><div class="v">${money(p.wasteCost)}</div></div>
+          <div class="stat"><div class="k">إجمالي تكلفة الأمر</div><div class="v">${money(p.totalCost)}</div></div>
+          <div class="stat"><div class="k">تكلفة الوحدة</div><div class="v">${money(p.unitCost)}</div></div>
+          ${product ? `<div class="stat"><div class="k">سعر البيع</div><div class="v">${money(product.salePrice)}</div></div>
+          <div class="stat"><div class="k">ربح الوحدة</div><div class="v">${money(product.salePrice - p.unitCost)}</div></div>` : ''}
+        </div>
+      </div>
+    </div>`;
+  el('pr-print').onclick = () => printBlock('أمر إنتاج ' + p.no, el('pr-body').innerHTML);
+}
+
+/* ---------------------------------------------------------------- stock */
+async function pageStock(view, itemId) {
+  const tab = sessionStorage.getItem('stockTab') || 'raw';
+  const item = itemId ? S.items.find(i => i.id === itemId) : null;
+  const from = sessionStorage.getItem('mvFrom') || '';
+  const to = sessionStorage.getItem('mvTo') || '';
+  const qs = new URLSearchParams({ itemId: itemId || '', from, to });
+  const moves = await api('/movements?' + qs.toString());
+
+  const balances = (kind) => S.items.filter(i => i.kind === kind).map(i => `<tr class="clickable" data-item="${i.id}">
+      <td>${esc(i.name)}</td><td>${esc(i.unit)}</td><td class="num">${fmt(i.qty)}</td>
+      <td class="num">${money(i.avgCost)}</td><td class="num">${money(i.stockValue)}</td>
+      <td><a class="btn sm" href="#/stock/${i.id}">الحركة</a></td></tr>`).join('');
+
+  view.innerHTML = `
+    <div class="tabs no-print">
+      <button data-tab="raw" class="${tab === 'raw' && !item ? 'on' : ''}">أرصدة الخامات</button>
+      <button data-tab="finished" class="${tab === 'finished' && !item ? 'on' : ''}">أرصدة المنتجات</button>
+      <button data-tab="moves" class="${tab === 'moves' || item ? 'on' : ''}">حركة الأصناف</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>${item ? 'حركة الصنف: ' + esc(item.name) : (tab === 'raw' ? 'أرصدة الخامات' : tab === 'finished' ? 'أرصدة المنتجات النهائية' : 'حركة المخزون')}</h3>
+        <div class="spacer"></div>${item ? `<span class="tag">الرصيد ${fmt(item.qty)} ${esc(item.unit)}</span><a class="btn sm" href="#/stock">كل الحركات</a>` : ''}</div>
+      <div class="panel-body ${(tab === 'moves' || item) ? '' : 'p0'}">
+        ${(tab === 'moves' || item) ? `
+          <div class="inline-form no-print" style="margin-bottom:12px">
+            <div class="field"><label>من تاريخ</label><input type="date" id="m-from" value="${from}"></div>
+            <div class="field"><label>إلى تاريخ</label><input type="date" id="m-to" value="${to}"></div>
+            <button class="btn" id="m-go">عرض</button>
+          </div>
+          <div class="panel-body p0">
+          ${moves.length ? `<table><thead><tr><th>التاريخ</th><th>الصنف</th><th>الحركة</th><th>الكمية</th><th>تكلفة الوحدة</th><th>الرصيد بعدها</th><th>المستند</th></tr></thead><tbody>
+          ${moves.map(m => `<tr><td>${dt(m.date)}</td><td>${esc(m.itemName)}</td><td>${kindLabel(m.kind)}</td>
+            <td class="num ${m.qty < 0 ? 'neg' : 'pos'}">${fmt(m.qty)}</td><td class="num">${money(m.unitCost)}</td>
+            <td class="num">${fmt(m.balance)}</td><td class="muted">${esc(m.refNo || '')}</td></tr>`).join('')}
+          </tbody></table>` : '<div class="empty">لا توجد حركات في هذه الفترة</div>'}
+          </div>` : `<table><thead><tr><th>الصنف</th><th>الوحدة</th><th>الرصيد</th><th>التكلفة</th><th>قيمة الرصيد</th><th></th></tr></thead><tbody>${balances(tab)}</tbody></table>`}
+      </div>
+    </div>`;
+  view.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { sessionStorage.setItem('stockTab', b.dataset.tab); location.hash = '#/stock'; route(); });
+  view.querySelectorAll('[data-item]').forEach(tr => tr.onclick = () => { location.hash = '#/stock/' + tr.dataset.item; });
+  if (el('m-go')) el('m-go').onclick = () => {
+    sessionStorage.setItem('mvFrom', el('m-from').value);
+    sessionStorage.setItem('mvTo', el('m-to').value);
+    route();
+  };
+}
+
+function kindLabel(k) {
+  return ({ purchase: '<span class="tag">شراء</span>', production_in: '<span class="tag ok">إنتاج وارد</span>', production_out: '<span class="tag warn">استهلاك</span>', sale: '<span class="tag warn">بيع</span>', return: '<span class="tag">مرتجع</span>', adjust: '<span class="tag">تسوية</span>', waste: '<span class="tag warn">هالك</span>' })[k] || esc(k);
+}
+
+/* ---------------------------------------------------------------- stocktake */
+async function pageStocktake(view) {
+  const list = await api('/adjustments');
+  const raws = S.items;
+  view.innerHTML = `
+    <div class="panel">
+      <div class="panel-head"><h3>جرد وتسوية المخزون</h3></div>
+      <div class="panel-body">
+        <div class="form-grid">
+          <div class="field"><label>الصنف</label><select id="a-item">${raws.map(i => `<option value="${i.id}">${esc(i.name)} — الرصيد ${fmt(i.qty)} ${esc(i.unit)}</option>`).join('')}</select></div>
+          <div class="field"><label>الكمية الفعلية بعد الجرد</label><input id="a-counted" type="number" step="any" value="0"></div>
+          <div class="field"><label>تكلفة الوحدة (للعجز أو الزيادة)</label><input id="a-cost" type="number" step="any" placeholder="متوسط التكلفة"></div>
+          <div class="field"><label>سبب التسوية</label><input id="a-reason" placeholder="عجز جرد / زيادة جرد / تلف"></div>
+        </div>
+        <button class="btn primary" id="a-save" style="margin-top:14px">تسجيل التسوية</button>
+      </div>
+      <div class="panel-head"><h3>التسويات السابقة</h3></div>
+      <div class="panel-body p0">
+        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>المستند</th><th>الصنف</th><th>قبل</th><th>بعد</th><th>الفرق</th><th>القيمة</th><th>السبب</th></tr></thead><tbody>
+        ${list.map(a => `<tr><td>${dt(a.date)}</td><td class="num">${esc(a.no)}</td><td>${esc(a.itemName)}</td><td class="num">${fmt(a.before)}</td>
+          <td class="num">${fmt(a.counted)}</td><td class="num ${a.diff < 0 ? 'neg' : 'pos'}">${fmt(a.diff)}</td><td class="num">${money(a.value)}</td><td>${esc(a.reason)}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد تسويات بعد</div>'}
+      </div>
+    </div>`;
+  el('a-save').onclick = async () => {
+    try {
+      await api('/stock/adjust', { method: 'POST', body: {
+        itemId: el('a-item').value, counted: Number(el('a-counted').value),
+        unitCost: el('a-cost').value === '' ? null : Number(el('a-cost').value),
+        reason: el('a-reason').value
+      } });
+      await refresh(); toast('تم تسجيل التسوية'); route();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+/* ---------------------------------------------------------------- sales */
+async function pageSales(view) {
+  const list = await api('/sales');
+  const total = list.reduce((a, s) => a + s.total, 0);
+  const profit = list.reduce((a, s) => a + s.profit, 0);
+  const due = list.reduce((a, s) => a + (s.total - s.paid), 0);
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">فواتير البيع</div><div class="v">${list.length}</div></div>
+      <div class="card"><div class="k">إجمالي المبيعات</div><div class="v">${money(total)}</div></div>
+      <div class="card green"><div class="k">إجمالي الربح</div><div class="v">${money(profit)}</div></div>
+      <div class="card red"><div class="k">غير محصّل</div><div class="v">${money(due)}</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>فواتير البيع</h3><div class="spacer"></div><a class="btn primary" href="#/sales/new">+ فاتورة بيع</a></div>
+      <div class="panel-body p0">
+        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الربح</th><th></th></tr></thead><tbody>
+        ${list.map(s => `<tr><td>${dt(s.date)}</td><td class="num">${esc(s.no)}</td><td>${esc(s.customerName)}</td>
+          <td class="muted">${s.lines.map(l => esc(l.itemName) + ' × ' + fmt(l.qty)).join('، ')}</td>
+          <td class="num">${money(s.total)}</td><td class="num">${money(s.paid)}</td>
+          <td class="num pos">${money(s.profit)}</td>
+          <td><button class="btn sm" data-view="${s.id}">عرض</button></td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد فواتير بيع بعد</div>'}
+      </div>
+    </div>`;
+  view.querySelectorAll('[data-view]').forEach(b => b.onclick = () => showSale(list.find(s => s.id === b.dataset.view)));
+}
+
+function showSale(s) {
+  openModal('فاتورة بيع ' + s.no, `
+    <div class="kv" style="margin-bottom:14px">
+      <div class="k">العميل</div><div>${esc(s.customerName)}</div>
+      <div class="k">التاريخ</div><div>${dt(s.date)}</div>
+      <div class="k">طريقة الدفع</div><div>${esc(s.method)}</div>
+    </div>
+    <table><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th>خصم</th><th>الإجمالي</th><th>التكلفة</th></tr></thead><tbody>
+    ${s.lines.map(l => `<tr><td>${esc(l.itemName)}</td><td class="num">${fmt(l.qty)}</td><td class="num">${money(l.unitPrice)}</td>
+      <td class="num">${money(l.discount)}</td><td class="num">${money(l.lineTotal)}</td><td class="num muted">${money(l.cost)}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="breakdown" style="margin-top:14px">
+      <div class="stat"><div class="k">الإجمالي</div><div class="v">${money(s.total)}</div></div>
+      <div class="stat"><div class="k">المدفوع</div><div class="v">${money(s.paid)}</div></div>
+      <div class="stat"><div class="k">المتبقي</div><div class="v neg">${money(s.total - s.paid)}</div></div>
+      <div class="stat"><div class="k">تكلفة البضاعة</div><div class="v">${money(s.costTotal)}</div></div>
+      <div class="stat"><div class="k">الربح</div><div class="v pos">${money(s.profit)}</div></div>
+    </div>
+    <div class="row-line no-print" style="margin-top:16px"><button class="btn" id="s-print">طباعة</button></div>`,
+    body => { body.querySelector('#s-print').onclick = () => printBlock('فاتورة بيع ' + s.no, body.innerHTML); });
+}
+
+async function pageSaleForm(view) {
+  const prods = S.items.filter(i => i.kind === 'finished');
+  view.innerHTML = `
+    <div class="panel"><div class="panel-head"><h3>فاتورة بيع جديدة</h3><div class="spacer"></div><a class="btn" href="#/sales">رجوع</a></div>
+    <div class="panel-body">
+      <div class="form-grid">
+        <div class="field"><label>العميل</label><div class="row-line"><select id="s-customer">${S.customers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><button class="btn sm" id="s-newcus">+</button></div></div>
+        <div class="field"><label>التاريخ</label><input type="date" id="s-date" value="${today()}"></div>
+        <div class="field"><label>طريقة الدفع</label><select id="s-method"><option>نقدي</option><option>آجل</option><option>تحويل بنكي</option></select></div>
+        <div class="field"><label>خصم على الفاتورة</label><input type="number" id="s-discount" value="0" step="any"></div>
+      </div>
+      <div class="section-title">الأصناف</div>
+      <table class="line-editor"><thead><tr><th style="width:32%">المنتج</th><th>الكمية</th><th>سعر البيع</th><th>خصم السطر</th><th>الإجمالي</th><th>التكلفة</th><th></th></tr></thead><tbody id="s-lines"></tbody></table>
+      <button class="btn sm" id="s-addline" style="margin-top:8px">+ سطر</button>
+      <div class="form-grid" style="margin-top:16px">
+        <div class="field"><label>المبلغ المدفوع</label><input type="number" id="s-paid" value="0" step="any"></div>
+        <div class="field"><label>ملاحظات</label><input id="s-notes"></div>
+      </div>
+      <div class="breakdown" style="margin-top:16px">
+        <div class="stat"><div class="k">إجمالي الفاتورة</div><div class="v" id="s-total">0</div></div>
+        <div class="stat"><div class="k">تكلفة البضاعة</div><div class="v" id="s-cost">0</div></div>
+        <div class="stat"><div class="k">الربح المتوقع</div><div class="v" id="s-profit">0</div></div>
+        <div class="stat"><div class="k">المتبقي على العميل</div><div class="v" id="s-rem">0</div></div>
+      </div>
+      <button class="btn primary" id="s-save" style="margin-top:16px">حفظ الفاتورة</button>
+    </div></div>`;
+
+  const body = el('s-lines');
+  function addLine() {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><select class="x-item">${prods.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></td>
+      <td><input class="x-qty" type="number" step="any" value="1"></td>
+      <td><input class="x-price" type="number" step="any" value="0"></td>
+      <td><input class="x-disc" type="number" step="any" value="0"></td>
+      <td class="x-total num">0</td>
+      <td class="x-cost num muted">0</td>
+      <td><button class="btn sm danger x-del">×</button></td>`;
+    body.appendChild(tr);
+    const upd = () => {
+      const p = prods.find(x => x.id === tr.querySelector('.x-item').value);
+      if (p && Number(tr.querySelector('.x-price').value) === 0) tr.querySelector('.x-price').value = p.salePrice || 0;
+      const q = Number(tr.querySelector('.x-qty').value) || 0;
+      const pr = Number(tr.querySelector('.x-price').value) || 0;
+      const d = Number(tr.querySelector('.x-disc').value) || 0;
+      tr.querySelector('.x-total').textContent = fmt(q * pr - d);
+      tr.querySelector('.x-cost').textContent = p ? fmt(q * (p.avgCost || 0)) : 0;
+      totals();
+    };
+    tr.querySelectorAll('input,select').forEach(x => x.oninput = upd);
+    tr.querySelector('.x-del').onclick = () => { tr.remove(); totals(); };
+    upd();
+  }
+  function totals() {
+    let gross = 0, cost = 0;
+    body.querySelectorAll('tr').forEach(tr => {
+      const p = prods.find(x => x.id === tr.querySelector('.x-item').value);
+      const q = Number(tr.querySelector('.x-qty').value) || 0;
+      const pr = Number(tr.querySelector('.x-price').value) || 0;
+      const d = Number(tr.querySelector('.x-disc').value) || 0;
+      gross += q * pr - d;
+      if (p) cost += q * (p.avgCost || 0);
+    });
+    const total = gross - (Number(el('s-discount').value) || 0);
+    const paid = Number(el('s-paid').value) || 0;
+    el('s-total').textContent = money(total);
+    el('s-cost').textContent = money(cost);
+    el('s-profit').textContent = money(total - cost);
+    el('s-rem').textContent = money(total - paid);
+  }
+  el('s-addline').onclick = () => addLine();
+  el('s-discount').oninput = totals;
+  el('s-paid').oninput = totals;
+  el('s-newcus').onclick = () => {
+    openModal('عميل جديد', `<div class="field"><label>اسم العميل</label><input id="nc-name"></div>
+      <div class="field" style="margin-top:10px"><label>التليفون</label><input id="nc-phone"></div>
+      <button class="btn primary wide" id="nc-save">حفظ</button>`, b => {
+      b.querySelector('#nc-save').onclick = async () => {
+        try {
+          const c = await api('/customers', { method: 'POST', body: { name: b.querySelector('#nc-name').value, phone: b.querySelector('#nc-phone').value } });
+          S.customers.push(c);
+          el('s-customer').innerHTML = S.customers.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+          el('s-customer').value = c.id;
+          closeModal();
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+  };
+  addLine();
+
+  el('s-save').onclick = async () => {
+    const lines = [...body.querySelectorAll('tr')].map(tr => ({
+      itemId: tr.querySelector('.x-item').value,
+      qty: Number(tr.querySelector('.x-qty').value),
+      unitPrice: Number(tr.querySelector('.x-price').value),
+      discount: Number(tr.querySelector('.x-disc').value) || 0
+    })).filter(l => l.itemId && l.qty > 0);
+    if (!lines.length) return toast('أضف صنفاً واحداً على الأقل', true);
+    try {
+      const s = await api('/sales', { method: 'POST', body: {
+        customerId: el('s-customer').value, date: el('s-date').value, method: el('s-method').value,
+        discount: Number(el('s-discount').value) || 0, paid: Number(el('s-paid').value) || 0,
+        notes: el('s-notes').value, lines
+      } });
+      await refresh(); toast('تم حفظ الفاتورة ' + s.no);
+      location.hash = '#/sales';
+      showSale(s);
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+/* ---------------------------------------------------------------- customers */
+async function pageCustomers(view) {
+  const rows = await Promise.all(S.customers.map(async c => {
+    const st = await api('/statements/customer/' + c.id);
+    const sold = st.rows.filter(r => r.type === 'فاتورة بيع').reduce((a, r) => a + r.debit, 0);
+    return { c, bal: st.balance, sold };
+  }));
+  view.innerHTML = `
+    <div class="panel">
+      <div class="panel-head"><h3>العملاء</h3><div class="spacer"></div><button class="btn primary" id="add-cus">+ عميل جديد</button></div>
+      <div class="panel-body p0">
+        ${rows.length ? `<table><thead><tr><th>العميل</th><th>التليفون</th><th>إجمالي المشتريات</th><th>المديونية</th><th></th></tr></thead><tbody>
+        ${rows.map(({ c, bal, sold }) => `<tr><td>${esc(c.name)}</td><td class="num">${esc(c.phone || '-')}</td>
+          <td class="num">${money(sold)}</td><td class="num ${bal > 0 ? 'neg' : ''}">${money(bal)}</td>
+          <td><a class="btn sm" href="#/customers/${c.id}">كشف الحساب</a></td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا يوجد عملاء بعد</div>'}
+      </div>
+    </div>`;
+  el('add-cus').onclick = () => customerModal();
+}
+
+function customerModal(c) {
+  openModal(c ? 'تعديل عميل' : 'عميل جديد', `
+    <div class="form-grid">
+      <div class="field"><label>الاسم</label><input id="c-name" value="${c ? esc(c.name) : ''}"></div>
+      <div class="field"><label>التليفون</label><input id="c-phone" value="${c ? esc(c.phone || '') : ''}"></div>
+      <div class="field"><label>العنوان</label><input id="c-addr" value="${c ? esc(c.address || '') : ''}"></div>
+      <div class="field"><label>رصيد افتتاحي (مديونية عليه)</label><input id="c-open" type="number" step="any" value="${c ? c.opening || 0 : 0}"></div>
+    </div>
+    <div class="field" style="margin-top:10px"><label>ملاحظات</label><textarea id="c-notes">${c ? esc(c.notes || '') : ''}</textarea></div>
+    <button class="btn primary wide" id="c-save">حفظ</button>`, body => {
+    body.querySelector('#c-save').onclick = async () => {
+      const data = { name: body.querySelector('#c-name').value, phone: body.querySelector('#c-phone').value, address: body.querySelector('#c-addr').value, opening: Number(body.querySelector('#c-open').value) || 0, notes: body.querySelector('#c-notes').value };
+      try {
+        if (c) await api('/customers/' + c.id, { method: 'PUT', body: data });
+        else await api('/customers', { method: 'POST', body: data });
+        closeModal(); await refresh(); route(); toast('تم الحفظ');
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+async function pageCustomerStatement(view, id) {
+  const st = await api('/statements/customer/' + id);
+  view.innerHTML = `
+    <div class="panel">
+      <div class="panel-head"><h3>كشف حساب: ${esc(st.party.name)}</h3><div class="spacer"></div>
+        <button class="btn sm" id="c-pay">تسجيل تحصيل</button><button class="btn sm" id="c-print">طباعة</button><a class="btn sm" href="#/customers">رجوع</a></div>
+      <div class="panel-body p0" id="c-body">
+        <div class="print-head"><h1>${esc(S.settings.companyName || '')}</h1><p>كشف حساب عميل: ${esc(st.party.name)}</p></div>
+        <table><thead><tr><th>التاريخ</th><th>البيان</th><th>المستند</th><th>مدين</th><th>دائن</th><th>الرصيد</th></tr></thead><tbody>
+        ${st.rows.map(r => `<tr><td>${dt(r.date)}</td><td>${esc(r.type)}</td><td>${esc(r.ref)}</td><td class="num">${fmt(r.debit)}</td><td class="num">${fmt(r.credit)}</td><td class="num">${fmt(r.balance)}</td></tr>`).join('')}
+        <tr class="total"><td colspan="5">الرصيد</td><td class="num">${money(st.balance)}</td></tr>
+        </tbody></table>
+      </div>
+    </div>`;
+  el('c-print').onclick = () => printBlock('كشف حساب عميل', el('c-body').innerHTML);
+  el('c-pay').onclick = () => paymentModal('customer', st.party);
+}
+
+/* ---------------------------------------------------------------- treasury */
+async function pageTreasury(view) {
+  const t = await api('/treasury');
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">رصيد الخزينة</div><div class="v">${money(t.balance)}</div></div>
+      <div class="card"><div class="k">إجمالي المقبوضات</div><div class="v">${money(t.list.filter(x => x.dir === 'in').reduce((a, x) => a + x.amount, 0))}</div></div>
+      <div class="card"><div class="k">إجمالي المدفوعات</div><div class="v">${money(t.list.filter(x => x.dir === 'out').reduce((a, x) => a + x.amount, 0))}</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>حركة الخزينة</h3><div class="spacer"></div>
+        <button class="btn sm" id="t-in">تحصيل من عميل</button>
+        <button class="btn sm" id="t-out">سداد مورد</button>
+        <a class="btn sm" href="#/expenses">مصروف</a></div>
+      <div class="panel-body p0">
+        ${t.list.length ? `<table><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>السبب</th><th>الطرف</th><th>المستند</th></tr></thead><tbody>
+        ${t.list.slice(0, 300).map(x => `<tr><td>${dt(x.date)}</td><td>${x.dir === 'in' ? '<span class="tag ok">قبض</span>' : '<span class="tag warn">دفع</span>'}</td>
+          <td class="num ${x.dir === 'in' ? 'pos' : 'neg'}">${money(x.amount)}</td><td>${esc(x.reason)}</td><td>${esc(x.party || '-')}</td><td class="muted">${esc(x.refNo || '')}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد حركات بعد</div>'}
+      </div>
+    </div>`;
+  el('t-in').onclick = () => pickParty('customer');
+  el('t-out').onclick = () => pickParty('supplier');
+}
+
+function pickParty(type) {
+  const list = type === 'customer' ? S.customers : S.suppliers;
+  if (!list.length) return toast(type === 'customer' ? 'أضف عميلاً أولاً' : 'أضف مورداً أولاً', true);
+  openModal(type === 'customer' ? 'تحصيل من عميل' : 'سداد لمورد', `
+    <div class="field"><label>${type === 'customer' ? 'العميل' : 'المورد'}</label>
+      <select id="pp-id">${list.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
+    <button class="btn primary wide" id="pp-go">التالي</button>`, body => {
+    body.querySelector('#pp-go').onclick = () => {
+      const p = list.find(x => x.id === body.querySelector('#pp-id').value);
+      paymentModal(type, p);
+    };
+  });
+}
+
+async function pageExpenses(view) {
+  const list = await api('/expenses');
+  const cats = ['أجور عمال', 'نقل وشحن', 'صيانة', 'كهرباء ومياه', 'مصروفات تعبئة', 'إدارية', 'أخرى'];
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">إجمالي المصروفات</div><div class="v">${money(list.reduce((a, e) => a + e.amount, 0))}</div></div>
+      <div class="card"><div class="k">عدد الحركات</div><div class="v">${list.length}</div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><h3>مصروف جديد</h3></div><div class="panel-body">
+      <div class="form-grid">
+        <div class="field"><label>البند</label><select id="e-cat">${cats.map(c => `<option>${c}</option>`).join('')}</select></div>
+        <div class="field"><label>المبلغ</label><input id="e-amount" type="number" step="any"></div>
+        <div class="field"><label>التاريخ</label><input id="e-date" type="date" value="${today()}"></div>
+        <div class="field"><label>المستلم / الجهة</label><input id="e-payee"></div>
+        <div class="field"><label>ملاحظات</label><input id="e-notes"></div>
+      </div>
+      <button class="btn primary" id="e-save" style="margin-top:14px">تسجيل المصروف</button>
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>المصروفات المسجلة</h3></div><div class="panel-body p0">
+      ${list.length ? `<table><thead><tr><th>التاريخ</th><th>المستند</th><th>البند</th><th>المبلغ</th><th>المستلم</th><th>ملاحظات</th></tr></thead><tbody>
+      ${list.map(e => `<tr><td>${dt(e.date)}</td><td class="num">${esc(e.no)}</td><td>${esc(e.category)}</td><td class="num neg">${money(e.amount)}</td><td>${esc(e.payee || '-')}</td><td class="muted">${esc(e.notes || '')}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">لا توجد مصروفات</div>'}
+    </div></div>`;
+  el('e-save').onclick = async () => {
+    try {
+      await api('/expenses', { method: 'POST', body: {
+        category: el('e-cat').value, amount: Number(el('e-amount').value), date: el('e-date').value,
+        payee: el('e-payee').value, notes: el('e-notes').value
+      } });
+      toast('تم تسجيل المصروف'); route();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+/* ---------------------------------------------------------------- reports */
+async function pageReports(view, key) {
+  const from = sessionStorage.getItem('repFrom') || monthStart();
+  const to = sessionStorage.getItem('repTo') || today();
+  const current = key || sessionStorage.getItem('repKey') || 'pnl';
+  let data = null;
+  try { data = await api(`/reports/${current}?from=${from}&to=${to}`); } catch (e) { data = { title: 'خطأ', head: [], rows: [], error: e.message }; }
+  view.innerHTML = `
+    <div class="panel no-print"><div class="panel-body">
+      <div class="inline-form">
+        <div class="field" style="min-width:220px"><label>التقرير</label><select id="r-key">${S.reportList.map(r => `<option value="${r[0]}" ${r[0] === current ? 'selected' : ''}>${r[1]}</option>`).join('')}</select></div>
+        <div class="field"><label>من</label><input type="date" id="r-from" value="${from}"></div>
+        <div class="field"><label>إلى</label><input type="date" id="r-to" value="${to}"></div>
+        <button class="btn primary" id="r-run">عرض</button>
+        <button class="btn" id="r-export">تصدير Excel</button>
+        <button class="btn" id="r-print">طباعة / PDF</button>
+      </div>
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>${esc(data.title)}</h3><div class="spacer"></div><span class="muted">من ${from} إلى ${to}</span></div>
+      <div class="panel-body p0" id="r-body">
+        <div class="print-head"><h1>${esc(S.settings.companyName || '')}</h1><p>${esc(data.title)} — من ${from} إلى ${to}</p></div>
+        ${data.error ? `<p class="err" style="padding:16px">${esc(data.error)}</p>` : (data.rows.length ? `<table><thead><tr>${data.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
+          ${data.rows.map(r => `<tr>${r.map((c, i) => `<td class="${typeof c === 'number' ? 'num' : ''}">${typeof c === 'number' ? fmt(c) : esc(c)}</td>`).join('')}</tr>`).join('')}
+          ${data.totals ? `<tr class="total">${data.totals.map(c => `<td class="${typeof c === 'number' ? 'num' : ''}">${typeof c === 'number' ? fmt(c) : esc(c)}</td>`).join('')}</tr>` : ''}
+          </tbody></table>` : '<div class="empty">لا توجد بيانات في هذه الفترة</div>')}
+      </div>
+    </div>`;
+  el('r-run').onclick = () => {
+    sessionStorage.setItem('repKey', el('r-key').value);
+    sessionStorage.setItem('repFrom', el('r-from').value);
+    sessionStorage.setItem('repTo', el('r-to').value);
+    location.hash = '#/reports/' + el('r-key').value;
+    route();
+  };
+  el('r-key').onchange = () => el('r-run').click();
+  el('r-export').onclick = () => { window.location = `/api/export/${current}?from=${from}&to=${to}`; };
+  el('r-print').onclick = () => printBlock(data.title, el('r-body').innerHTML);
+}
+
+/* ---------------------------------------------------------------- settings */
+async function pageSettings(view) {
+  const bk = await api('/backups');
+  view.innerHTML = `
+    <div class="panel"><div class="panel-head"><h3>بيانات الشركة</h3></div><div class="panel-body">
+      <div class="form-grid">
+        <div class="field"><label>اسم الشركة</label><input id="st-name" value="${esc(S.settings.companyName || '')}"></div>
+        <div class="field"><label>التليفون</label><input id="st-phone" value="${esc(S.settings.companyPhone || '')}"></div>
+        <div class="field"><label>العنوان</label><input id="st-addr" value="${esc(S.settings.companyAddress || '')}"></div>
+        <div class="field"><label>العملة</label><input id="st-cur" value="${esc(S.settings.currency || '')}"></div>
+      </div>
+      <div class="field" style="margin-top:10px"><label>ملاحظة أسفل الفواتير</label><input id="st-note" value="${esc(S.settings.invoiceNote || '')}"></div>
+    </div></div>
+
+    <div class="panel"><div class="panel-head"><h3>طريقة تقييم المخزون</h3></div><div class="panel-body">
+      <div class="field"><label>الطريقة المطبقة على كل الحسابات</label>
+        <select id="st-method">
+          <option value="wavg" ${S.settings.costingMethod !== 'fifo' ? 'selected' : ''}>المتوسط المرجح (أسهل وأكثر استقراراً)</option>
+          <option value="fifo" ${S.settings.costingMethod === 'fifo' ? 'selected' : ''}>FIFO — الوارد أولاً صادر أولاً (أدق عند تغير الأسعار)</option>
+        </select></div>
+      <p class="hint">تغيير الطريقة يؤثر على الحركات الجديدة فقط، ولا يغيّر تكلفة أوامر الإنتاج السابقة.</p>
+      <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="st-neg" ${S.settings.allowNegativeStock ? 'checked' : ''} style="width:auto"> السماح بصرف خامات برصيد سالب (غير مستحسن)</label>
+      <button class="btn primary" id="st-save" style="margin-top:14px">حفظ الإعدادات</button>
+    </div></div>
+
+    <div class="panel"><div class="panel-head"><h3>النسخ الاحتياطي</h3><div class="spacer"></div><button class="btn gold" id="bk-now">نسخة احتياطية الآن</button></div>
+      <div class="panel-body">
+        <div class="form-grid">
+          <div class="field"><label>عدد النسخ المحفوظة داخل قاعدة البيانات</label><input id="st-bkkeep" type="number" value="${S.settings.backupKeep || 40}"></div>
+        </div>
+        <p class="hint">نسخة تلقائية تُحفظ كل ٦ ساعات داخل قاعدة البيانات نفسها، ويمكنك تنزيل نسخة كاملة على جهازك في أي وقت. آخر نسخة: ${bk.lastBackupAt ? bk.lastBackupAt.slice(0, 16).replace('T', ' ') : 'لا يوجد'}</p>
+        <a class="btn" href="/api/export/db" style="margin-top:8px">تنزيل نسخة احتياطية على جهازي</a>
+        <div class="section-title">النسخ الموجودة</div>
+        ${bk.files.length ? `<table><thead><tr><th>الملف</th><th>الحجم</th><th>التاريخ</th><th></th></tr></thead><tbody>
+        ${bk.files.slice(0, 12).map(f => `<tr><td class="num">${esc(f.name)}</td><td class="num">${(f.size / 1024).toFixed(0)} ك.ب</td><td>${f.mtime.slice(0, 16).replace('T', ' ')}</td>
+          <td><button class="btn sm" data-restore="${esc(f.id)}">استعادة</button></td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد نسخ بعد</div>'}
+        <div class="section-title">استعادة من ملف خارجي</div>
+        <input type="file" id="bk-file" accept=".json" style="max-width:340px">
+        <button class="btn" id="bk-restore-file" style="margin-top:10px">استعادة من الملف المختار</button>
+      </div></div>
+
+    <div class="panel"><div class="panel-head"><h3>كلمة المرور</h3></div><div class="panel-body">
+      <div class="form-grid">
+        <div class="field"><label>كلمة المرور الحالية</label><input id="pw-old" type="password"></div>
+        <div class="field"><label>كلمة المرور الجديدة</label><input id="pw-new" type="password"></div>
+      </div>
+      <button class="btn" id="pw-save" style="margin-top:12px">تغيير كلمة المرور</button>
+    </div></div>`;
+
+  el('st-save').onclick = async () => {
+    try {
+      await api('/settings', { method: 'POST', body: {
+        companyName: el('st-name').value, companyPhone: el('st-phone').value, companyAddress: el('st-addr').value,
+        currency: el('st-cur').value, invoiceNote: el('st-note').value, costingMethod: el('st-method').value,
+        allowNegativeStock: el('st-neg').checked, backupKeep: Number(el('st-bkkeep').value) || 40
+      } });
+      await refresh(); toast('تم حفظ الإعدادات');
+    } catch (e) { toast(e.message, true); }
+  };
+  el('bk-now').onclick = async () => {
+    try { const r = await api('/backup', { method: 'POST', body: {} }); toast('تم إنشاء نسخة: ' + (r.made[0] || 'داخل مجلد البيانات')); route(); }
+    catch (e) { toast(e.message, true); }
+  };
+  view.querySelectorAll('[data-restore]').forEach(b => b.onclick = async () => {
+    if (!confirm('استعادة هذه النسخة؟ سيتم استبدال البيانات الحالية.')) return;
+    try { await api('/restore', { method: 'POST', body: { id: b.dataset.restore } }); await refresh(); toast('تمت الاستعادة'); route(); }
+    catch (e) { toast(e.message, true); }
+  });
+  el('bk-restore-file').onclick = () => {
+    const f = el('bk-file').files[0];
+    if (!f) return toast('اختر ملفاً أولاً', true);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const b64 = String(reader.result).split(',')[1];
+      if (!confirm('استعادة من الملف المختار؟ سيتم استبدال البيانات الحالية.')) return;
+      try { await api('/restore', { method: 'POST', body: { content: b64 } }); await refresh(); toast('تمت الاستعادة'); route(); }
+      catch (e) { toast(e.message, true); }
+    };
+    reader.readAsDataURL(f);
+  };
+  el('pw-save').onclick = async () => {
+    try { await api('/password', { method: 'POST', body: { oldPassword: el('pw-old').value, newPassword: el('pw-new').value } }); toast('تم تغيير كلمة المرور'); }
+    catch (e) { toast(e.message, true); }
+  };
+}
+
+boot();
+</script>
+</body>
+</html>

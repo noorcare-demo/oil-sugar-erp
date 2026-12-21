@@ -1,0 +1,1803 @@
+"use strict";
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __commonJS = (cb, mod) => function __require() {
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
+};
+
+// lib/db.js
+var require_db = __commonJS({
+  "lib/db.js"(exports2, module2) {
+    "use strict";
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var crypto2 = require("crypto");
+    var DATA_DIR = process.env.DATA_DIR || path2.join(__dirname, "..", "data");
+    var DB_FILE = path2.join(DATA_DIR, "db.json");
+    var BACKUP_DIR = path2.join(DATA_DIR, "backups");
+    var DATABASE_URL = process.env.DATABASE_URL || "";
+    var doc = null;
+    var timer = null;
+    var pool = null;
+    var writing = Promise.resolve();
+    var ready = false;
+    var nowISO = () => (/* @__PURE__ */ new Date()).toISOString();
+    var round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    var round3 = (n) => Math.round((Number(n) || 0) * 1e3) / 1e3;
+    function defaults() {
+      return {
+        version: 1,
+        createdAt: nowISO(),
+        settings: {
+          companyName: "",
+          companyPhone: "",
+          companyAddress: "",
+          currency: "\u062C.\u0645",
+          costingMethod: "wavg",
+          allowNegativeStock: false,
+          lowStockDefault: 5,
+          invoiceNote: "\u0634\u0643\u0631\u0627\u064B \u0644\u062A\u0639\u0627\u0645\u0644\u0643\u0645 \u0645\u0639\u0646\u0627",
+          backupKeep: 40,
+          lastBackupAt: null,
+          setupDone: false,
+          prefixes: { purchase: "PUR", sale: "SAL", production: "PRD", receipt: "RCV", payment: "PAY", expense: "EXP", adjust: "ADJ", return: "RET", payroll: "WGS" }
+        },
+        auth: { salt: null, hash: null },
+        counters: {},
+        items: [],
+        suppliers: [],
+        customers: [],
+        purchases: [],
+        sales: [],
+        saleReturns: [],
+        payments: [],
+        recipes: [],
+        production: [],
+        adjustments: [],
+        expenses: [],
+        treasury: [],
+        employees: [],
+        attendance: [],
+        payrolls: [],
+        partners: [],
+        partnerMoves: [],
+        followups: [],
+        movements: [],
+        audit: []
+      };
+    }
+    function migrate(d2) {
+      const base = defaults();
+      for (const k of Object.keys(base)) if (d2[k] === void 0) d2[k] = base[k];
+      for (const k of Object.keys(base.settings)) if (d2.settings[k] === void 0) d2.settings[k] = base.settings[k];
+      return d2;
+    }
+    async function init() {
+      if (DATABASE_URL) {
+        const { Pool } = require("pg");
+        pool = new Pool({
+          connectionString: DATABASE_URL,
+          ssl: DATABASE_URL.includes("sslmode=require") ? { rejectUnauthorized: false } : void 0,
+          max: 4
+        });
+        await pool.query(`CREATE TABLE IF NOT EXISTS erp_state (
+      id integer PRIMARY KEY,
+      doc jsonb NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS erp_backups (
+      id serial PRIMARY KEY,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      tag text,
+      doc jsonb NOT NULL
+    )`);
+        const r = await pool.query("SELECT doc FROM erp_state WHERE id = 1");
+        if (r.rows.length) {
+          doc = migrate(r.rows[0].doc);
+        } else {
+          doc = defaults();
+          await pool.query("INSERT INTO erp_state (id, doc) VALUES (1, $1)", [JSON.stringify(doc)]);
+        }
+      } else {
+        if (!fs2.existsSync(DATA_DIR)) fs2.mkdirSync(DATA_DIR, { recursive: true });
+        if (fs2.existsSync(DB_FILE)) {
+          try {
+            doc = migrate(JSON.parse(fs2.readFileSync(DB_FILE, "utf8")));
+          } catch (e) {
+            try {
+              fs2.copyFileSync(DB_FILE, DB_FILE + ".corrupt-" + Date.now());
+            } catch (_) {
+            }
+            doc = defaults();
+            saveNowFile();
+          }
+        } else {
+          doc = defaults();
+          saveNowFile();
+        }
+      }
+      ready = true;
+      return doc;
+    }
+    function saveNowFile() {
+      const tmp = DB_FILE + ".tmp";
+      const fd = fs2.openSync(tmp, "w");
+      try {
+        fs2.writeSync(fd, JSON.stringify(doc));
+        fs2.fsyncSync(fd);
+      } finally {
+        fs2.closeSync(fd);
+      }
+      fs2.renameSync(tmp, DB_FILE);
+    }
+    function persist() {
+      if (!doc) return Promise.resolve();
+      const snapshot = JSON.stringify(doc);
+      if (!pool) {
+        try {
+          saveNowFile();
+        } catch (e) {
+          console.error("save failed", e.message);
+        }
+        return Promise.resolve();
+      }
+      writing = writing.then(() => pool.query("UPDATE erp_state SET doc = $1, updated_at = now() WHERE id = 1", [snapshot])).catch((e) => console.error("db save failed", e.message));
+      return writing;
+    }
+    function load() {
+      if (!doc) throw new Error("\u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0644\u0645 \u062A\u064F\u0647\u064A\u0623 \u0628\u0639\u062F");
+      return doc;
+    }
+    function save() {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        persist();
+      }, 120);
+    }
+    function flush() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      return persist();
+    }
+    function newId() {
+      return crypto2.randomBytes(8).toString("hex");
+    }
+    function nextNumber(kind) {
+      const d2 = load();
+      const p = d2.settings.prefixes && d2.settings.prefixes[kind] || kind.toUpperCase();
+      const y = (/* @__PURE__ */ new Date()).getFullYear();
+      const key = kind + ":" + y;
+      d2.counters[key] = (d2.counters[key] || 0) + 1;
+      return `${p}-${y}-${String(d2.counters[key]).padStart(4, "0")}`;
+    }
+    function hashPassword(password, salt) {
+      salt = salt || crypto2.randomBytes(16).toString("hex");
+      const hash = crypto2.scryptSync(String(password), salt, 32).toString("hex");
+      return { salt, hash };
+    }
+    function checkPassword(password) {
+      const d2 = load();
+      if (!d2.auth || !d2.auth.salt) return false;
+      const h = crypto2.scryptSync(String(password), d2.auth.salt, 32).toString("hex");
+      try {
+        return crypto2.timingSafeEqual(Buffer.from(h, "hex"), Buffer.from(d2.auth.hash, "hex"));
+      } catch (e) {
+        return false;
+      }
+    }
+    function audit(action, details) {
+      const d2 = load();
+      d2.audit.unshift({ id: newId(), ts: nowISO(), action, details: details || "" });
+      if (d2.audit.length > 5e3) d2.audit.length = 5e3;
+    }
+    async function backup(tag) {
+      const d2 = load();
+      await flush();
+      const stamp = nowISO().slice(0, 16).replace("T", " ");
+      if (pool) {
+        await pool.query("INSERT INTO erp_backups (tag, doc) VALUES ($1, $2)", [tag || "manual", JSON.stringify(d2)]);
+        const keep = Math.max(5, Number(d2.settings.backupKeep) || 40);
+        await pool.query(`DELETE FROM erp_backups WHERE id NOT IN (SELECT id FROM erp_backups ORDER BY created_at DESC LIMIT $1)`, [keep]);
+        d2.settings.lastBackupAt = nowISO();
+        await flush();
+        return [{ id: "db", name: "\u0646\u0633\u062E\u0629 \u062F\u0627\u062E\u0644 \u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A" }];
+      }
+      if (!fs2.existsSync(BACKUP_DIR)) fs2.mkdirSync(BACKUP_DIR, { recursive: true });
+      const name = `backup-${stamp.replace(/[: ]/g, "-")}${tag ? "-" + tag : ""}.json`;
+      const target = path2.join(BACKUP_DIR, name);
+      fs2.copyFileSync(DB_FILE, target);
+      d2.settings.lastBackupAt = nowISO();
+      await flush();
+      return [{ id: target, name }];
+    }
+    async function listBackups() {
+      const d2 = load();
+      if (pool) {
+        const r = await pool.query("SELECT id, created_at, tag, pg_column_size(doc) AS size FROM erp_backups ORDER BY created_at DESC LIMIT 50");
+        return {
+          mode: "db",
+          lastBackupAt: d2.settings.lastBackupAt,
+          files: r.rows.map((x) => ({ id: String(x.id), name: `${x.tag || "\u0646\u0633\u062E\u0629"} \u2014 ${new Date(x.created_at).toISOString().slice(0, 16).replace("T", " ")}`, size: x.size, mtime: new Date(x.created_at).toISOString() }))
+        };
+      }
+      let files = [];
+      try {
+        files = fs2.readdirSync(BACKUP_DIR).filter((f) => f.endsWith(".json")).sort().reverse().map((f) => {
+          const full = path2.join(BACKUP_DIR, f);
+          const s = fs2.statSync(full);
+          return { id: full, name: f, size: s.size, mtime: s.mtime.toISOString() };
+        });
+      } catch (e) {
+      }
+      return { mode: "file", lastBackupAt: d2.settings.lastBackupAt, files };
+    }
+    async function restoreFrom({ id, content }) {
+      let parsed;
+      if (content) {
+        parsed = JSON.parse(Buffer.from(content, "base64").toString("utf8"));
+      } else if (id && pool && /^\d+$/.test(String(id))) {
+        const r = await pool.query("SELECT doc FROM erp_backups WHERE id = $1", [Number(id)]);
+        if (!r.rows.length) throw new Error("\u0627\u0644\u0646\u0633\u062E\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
+        parsed = r.rows[0].doc;
+      } else if (id) {
+        parsed = JSON.parse(fs2.readFileSync(id, "utf8"));
+      } else throw new Error("\u0627\u062E\u062A\u0631 \u0646\u0633\u062E\u0629 \u0644\u0644\u0627\u0633\u062A\u0639\u0627\u062F\u0629");
+      if (!parsed || !Array.isArray(parsed.items)) throw new Error("\u0645\u0644\u0641 \u0627\u0644\u0646\u0633\u062E\u0629 \u0627\u0644\u0627\u062D\u062A\u064A\u0627\u0637\u064A\u0629 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D");
+      doc = migrate(parsed);
+      await persist();
+      return doc;
+    }
+    module2.exports = {
+      init,
+      load,
+      save,
+      flush,
+      newId,
+      nextNumber,
+      hashPassword,
+      checkPassword,
+      audit,
+      backup,
+      listBackups,
+      restoreFrom,
+      round2,
+      round3,
+      DATA_DIR,
+      DB_FILE,
+      BACKUP_DIR,
+      isDb: () => !!pool
+    };
+  }
+});
+
+// lib/stock.js
+var require_stock = __commonJS({
+  "lib/stock.js"(exports2, module2) {
+    "use strict";
+    var dbm2 = require_db();
+    var r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    var r3 = (n) => Math.round((Number(n) || 0) * 1e3) / 1e3;
+    function doc() {
+      return dbm2.load();
+    }
+    function findItem(id) {
+      const d2 = doc();
+      const it = d2.items.find((x) => x.id === id);
+      if (!it) throw new Error("\u0627\u0644\u0635\u0646\u0641 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+      return it;
+    }
+    function recalc(item) {
+      const batches = item.batches || (item.batches = []);
+      let qty = 0, value = 0;
+      for (const b of batches) {
+        const rem = Number(b.remaining) || 0;
+        if (rem <= 0) continue;
+        qty += rem;
+        value += rem * (Number(b.unitPrice) || 0);
+      }
+      item.qty = r3(qty);
+      item.avgCost = qty > 0 ? r2(value / qty) : item.avgCost || 0;
+      item.stockValue = r2(value);
+      return item;
+    }
+    function addBatch(item, opts) {
+      const qty = Number(opts.qty) || 0;
+      if (qty <= 0) throw new Error("\u0627\u0644\u0643\u0645\u064A\u0629 \u064A\u062C\u0628 \u0623\u0646 \u062A\u0643\u0648\u0646 \u0623\u0643\u0628\u0631 \u0645\u0646 \u0635\u0641\u0631");
+      const batch = {
+        id: dbm2.newId(),
+        date: opts.date || (/* @__PURE__ */ new Date()).toISOString(),
+        qty: r3(qty),
+        remaining: r3(qty),
+        unitPrice: r2(opts.unitPrice),
+        refType: opts.refType || "",
+        refId: opts.refId || "",
+        note: opts.note || ""
+      };
+      item.batches = item.batches || [];
+      item.batches.push(batch);
+      recalc(item);
+      return batch;
+    }
+    function method() {
+      return doc().settings.costingMethod === "fifo" ? "fifo" : "wavg";
+    }
+    function previewConsume(item, qty) {
+      qty = Number(qty) || 0;
+      const m = method();
+      const batches = (item.batches || []).filter((b) => (Number(b.remaining) || 0) > 0);
+      const avg = Number(item.avgCost) || 0;
+      let need = qty, cost = 0, shortage = 0;
+      const details = [];
+      for (const b of batches) {
+        if (need <= 0) break;
+        const take = Math.min(Number(b.remaining), need);
+        details.push({ batchId: b.id, qty: r3(take), unitPrice: b.unitPrice, date: b.date });
+        cost += take * Number(b.unitPrice || 0);
+        need -= take;
+      }
+      if (need > 1e-4) {
+        shortage = r3(need);
+        const last = batches.length ? Number(batches[batches.length - 1].unitPrice) : avg;
+        cost += need * last;
+        details.push({ batchId: null, qty: r3(need), unitPrice: r2(last), short: true });
+        need = 0;
+      }
+      const unitCost = m === "fifo" ? qty > 0 ? cost / qty : 0 : avg;
+      return { unitCost: r2(unitCost), cost: r2(unitCost * qty), shortage, details };
+    }
+    function consume(item, qty) {
+      qty = Number(qty) || 0;
+      if (qty <= 0) throw new Error("\u0627\u0644\u0643\u0645\u064A\u0629 \u064A\u062C\u0628 \u0623\u0646 \u062A\u0643\u0648\u0646 \u0623\u0643\u0628\u0631 \u0645\u0646 \u0635\u0641\u0631");
+      const p = previewConsume(item, qty);
+      const allow = !!doc().settings.allowNegativeStock;
+      if (p.shortage > 0 && !allow) {
+        throw new Error(`\u0627\u0644\u0631\u0635\u064A\u062F \u063A\u064A\u0631 \u0643\u0627\u0641\u064D \u0641\u064A \xAB${item.name}\xBB. \u0627\u0644\u0645\u0637\u0644\u0648\u0628 ${qty} \u0648\u0627\u0644\u0645\u062A\u0627\u062D ${r3(Number(item.qty) || 0)}`);
+      }
+      const m = method();
+      let need = qty;
+      const batches = (item.batches || []).filter((b) => (Number(b.remaining) || 0) > 0);
+      for (const b of batches) {
+        if (need <= 0) break;
+        const take = Math.min(Number(b.remaining), need);
+        b.remaining = r3(Number(b.remaining) - take);
+        need = r3(need - take);
+      }
+      if (need > 1e-4) {
+        const last = batches.length ? Number(batches[batches.length - 1].unitPrice) : Number(item.avgCost) || 0;
+        item.batches.push({ id: dbm2.newId(), date: (/* @__PURE__ */ new Date()).toISOString(), qty: 0, remaining: r3(-need), unitPrice: r2(last), refType: "shortage", refId: "", note: "\u0631\u0635\u064A\u062F \u0633\u0627\u0644\u0628" });
+      }
+      recalc(item);
+      return { unitCost: p.unitCost, cost: r2(p.unitCost * qty), details: p.details, shortage: p.shortage, method: m };
+    }
+    function movement(opts) {
+      const d2 = doc();
+      const item = findItem(opts.itemId);
+      const mv = {
+        id: dbm2.newId(),
+        date: opts.date || (/* @__PURE__ */ new Date()).toISOString(),
+        itemId: item.id,
+        itemName: item.name,
+        store: item.kind,
+        kind: opts.kind,
+        // purchase | production_out | production_in | sale | return | adjust | waste
+        qty: r3(opts.qty),
+        // signed: + in, - out
+        unitCost: r2(opts.unitCost),
+        cost: r2(Math.abs(opts.qty) * (Number(opts.unitCost) || 0)),
+        balance: r3(item.qty),
+        refType: opts.refType || "",
+        refId: opts.refId || "",
+        refNo: opts.refNo || "",
+        note: opts.note || ""
+      };
+      d2.movements.unshift(mv);
+      return mv;
+    }
+    function stockValue(kind) {
+      const d2 = doc();
+      return r2(d2.items.filter((i) => !kind || i.kind === kind).reduce((s, i) => s + (Number(i.stockValue) || 0), 0));
+    }
+    module2.exports = { findItem, recalc, addBatch, previewConsume, consume, movement, stockValue, method, r2, r3 };
+  }
+});
+
+// lib/biz.js
+var require_biz = __commonJS({
+  "lib/biz.js"(exports2, module2) {
+    "use strict";
+    var dbm2 = require_db();
+    var st2 = require_stock();
+    var r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    var r3 = (n) => Math.round((Number(n) || 0) * 1e3) / 1e3;
+    var doc = () => dbm2.load();
+    function treasury(entry) {
+      const d2 = doc();
+      const t = {
+        id: dbm2.newId(),
+        date: entry.date || (/* @__PURE__ */ new Date()).toISOString(),
+        dir: entry.dir,
+        // in | out
+        amount: r2(entry.amount),
+        reason: entry.reason,
+        party: entry.party || "",
+        refType: entry.refType || "",
+        refId: entry.refId || "",
+        refNo: entry.refNo || "",
+        notes: entry.notes || ""
+      };
+      if (!t.amount) return null;
+      d2.treasury.unshift(t);
+      return t;
+    }
+    function treasuryBalance() {
+      const d2 = doc();
+      return r2(d2.treasury.reduce((s, t) => s + (t.dir === "in" ? t.amount : -t.amount), 0));
+    }
+    function supplierById(id) {
+      return doc().suppliers.find((s) => s.id === id);
+    }
+    function supplierBalance(id) {
+      const d2 = doc();
+      const s = supplierById(id);
+      if (!s) return 0;
+      const bought = d2.purchases.filter((p) => p.supplierId === id).reduce((a, p) => a + p.total, 0);
+      const paidOnInvoice = d2.purchases.filter((p) => p.supplierId === id).reduce((a, p) => a + (Number(p.paid) || 0), 0);
+      const paid = d2.payments.filter((p) => p.type === "supplier" && p.partyId === id).reduce((a, p) => a + p.amount, 0);
+      return r2((Number(s.opening) || 0) + bought - paidOnInvoice - paid);
+    }
+    function savePurchase(input) {
+      const d2 = doc();
+      const isNew = !input.id;
+      let p = isNew ? null : d2.purchases.find((x) => x.id === input.id);
+      if (!isNew) throw new Error("\u062A\u0639\u062F\u064A\u0644 \u0641\u0627\u062A\u0648\u0631\u0629 \u0634\u0631\u0627\u0621 \u0645\u0631\u062D\u0651\u0644\u0629 \u063A\u064A\u0631 \u0645\u0633\u0645\u0648\u062D. \u0633\u062C\u0651\u0644 \u0641\u0627\u062A\u0648\u0631\u0629 \u062A\u0635\u062D\u064A\u062D \u0623\u0648 \u0645\u0631\u062A\u062C\u0639\u0627\u064B.");
+      const supplier = supplierById(input.supplierId);
+      if (!supplier) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0645\u0648\u0631\u062F");
+      const lines = (input.lines || []).filter((l) => l.itemId && Number(l.qty) > 0);
+      if (!lines.length) throw new Error("\u0623\u0636\u0641 \u0635\u0646\u0641\u0627\u064B \u0648\u0627\u062D\u062F\u0627\u064B \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
+      const transport = r2(input.transport || 0);
+      const loading = r2(input.loading || 0);
+      const discount = r2(input.discount || 0);
+      const gross = lines.reduce((s, l) => s + r2(Number(l.qty) * Number(l.unitPrice)), 0);
+      const extras = r2(transport + loading);
+      const total = r2(gross + extras - discount);
+      p = {
+        id: dbm2.newId(),
+        no: dbm2.nextNumber("purchase"),
+        date: input.date ? new Date(input.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        lines: [],
+        transport,
+        loading,
+        discount,
+        gross: r2(gross),
+        total,
+        paid: 0,
+        method: input.method || "\u0646\u0642\u062F\u064A",
+        dueDate: input.dueDate ? new Date(input.dueDate).toISOString() : null,
+        notes: input.notes || "",
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const distribute = input.distributeExtras !== false;
+      for (const l of lines) {
+        const item = st2.findItem(l.itemId);
+        if (item.kind !== "raw") throw new Error(`\xAB${item.name}\xBB \u0644\u064A\u0633 \u0645\u0646 \u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u062E\u0627\u0645\u0627\u062A`);
+        const lineTotal = r2(Number(l.qty) * Number(l.unitPrice));
+        const share = distribute && gross > 0 ? r2(lineTotal / gross * extras) : 0;
+        const unitCost = r2((lineTotal + share) / Number(l.qty));
+        st2.addBatch(item, {
+          qty: l.qty,
+          unitPrice: unitCost,
+          date: p.date,
+          refType: "purchase",
+          refId: p.id,
+          note: "\u0634\u0631\u0627\u0621 " + p.no
+        });
+        st2.movement({
+          date: p.date,
+          itemId: item.id,
+          kind: "purchase",
+          qty: Number(l.qty),
+          unitCost,
+          refType: "purchase",
+          refId: p.id,
+          refNo: p.no,
+          note: "\u0634\u0631\u0627\u0621 \u0645\u0646 " + supplier.name
+        });
+        p.lines.push({
+          itemId: item.id,
+          itemName: item.name,
+          unit: item.unit,
+          qty: r3(l.qty),
+          unitPrice: r2(l.unitPrice),
+          lineTotal,
+          extraShare: share,
+          unitCost
+        });
+      }
+      const paid = Math.min(r2(input.paid || 0), total);
+      p.paid = paid;
+      d2.purchases.unshift(p);
+      if (paid > 0) {
+        treasury({
+          date: p.date,
+          dir: "out",
+          amount: paid,
+          reason: "\u062F\u0641\u0639\u0629 \u0645\u0639 \u0641\u0627\u062A\u0648\u0631\u0629 \u0634\u0631\u0627\u0621",
+          party: supplier.name,
+          refType: "purchase",
+          refId: p.id,
+          refNo: p.no
+        });
+      }
+      dbm2.audit("purchase.create", p.no + " - " + supplier.name + " - " + total);
+      dbm2.save();
+      return p;
+    }
+    function recipeFor(productId, recipeId) {
+      const d2 = doc();
+      if (recipeId) return d2.recipes.find((r) => r.id === recipeId);
+      const list = d2.recipes.filter((r) => r.productId === productId && r.active !== false);
+      return list.sort((a, b) => b.version - a.version)[0] || null;
+    }
+    function saveRecipe(input) {
+      const d2 = doc();
+      const product = st2.findItem(input.productId);
+      if (!product || product.kind !== "finished") throw new Error("\u0627\u062E\u062A\u0631 \u0645\u0646\u062A\u062C\u0627\u064B \u0646\u0647\u0627\u0626\u064A\u0627\u064B");
+      const components = (input.components || []).filter((c) => c.itemId && Number(c.qty) > 0);
+      if (!components.length) throw new Error("\u0623\u0636\u0641 \u0645\u0643\u0648\u0646\u0627\u064B \u0648\u0627\u062D\u062F\u0627\u064B \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
+      const prev = d2.recipes.filter((r) => r.productId === product.id);
+      const version = prev.reduce((m, r) => Math.max(m, r.version || 1), 0) + 1;
+      for (const r of prev) r.active = false;
+      const rec = {
+        id: dbm2.newId(),
+        productId: product.id,
+        version,
+        name: input.name || `${product.name} - \u0625\u0635\u062F\u0627\u0631 ${version}`,
+        components: components.map((c) => ({ itemId: c.itemId, qty: r3(c.qty) })),
+        laborPerUnit: r2(input.laborPerUnit || 0),
+        overheadPerUnit: r2(input.overheadPerUnit || 0),
+        extraPerUnit: r2(input.extraPerUnit || 0),
+        note: input.note || "",
+        active: true,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      d2.recipes.unshift(rec);
+      dbm2.audit("recipe.save", `${product.name} \u0625\u0635\u062F\u0627\u0631 ${version}`);
+      dbm2.save();
+      return rec;
+    }
+    function computeProduction(input) {
+      const d2 = doc();
+      const product = st2.findItem(input.productId);
+      if (!product || product.kind !== "finished") throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0645\u0646\u062A\u062C \u0627\u0644\u0646\u0647\u0627\u0626\u064A");
+      const qty = Number(input.qty) || 0;
+      if (qty <= 0) throw new Error("\u0623\u062F\u062E\u0644 \u0639\u062F\u062F \u0627\u0644\u0648\u062D\u062F\u0627\u062A \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0625\u0646\u062A\u0627\u062C\u0647");
+      const rec = recipeFor(product.id, input.recipeId);
+      if (!rec) throw new Error("\u0644\u0627 \u062A\u0648\u062C\u062F \u0648\u0635\u0641\u0629 \u0625\u0646\u062A\u0627\u062C \u0644\u0647\u0630\u0627 \u0627\u0644\u0645\u0646\u062A\u062C. \u0623\u0646\u0634\u0626 \u0648\u0635\u0641\u0629 \u0623\u0648\u0644\u0627\u064B.");
+      const rows = [];
+      let materialCost = 0, shortage = false;
+      for (const c of rec.components) {
+        const item = d2.items.find((i) => i.id === c.itemId);
+        if (!item) continue;
+        const need = r3(c.qty * qty);
+        const p = st2.previewConsume(item, need);
+        materialCost += p.cost;
+        if (p.shortage > 0) shortage = true;
+        rows.push({
+          itemId: item.id,
+          itemName: item.name,
+          unit: item.unit,
+          qtyPerUnit: c.qty,
+          qty: need,
+          available: item.qty,
+          unitCost: p.unitCost,
+          cost: p.cost,
+          shortage: p.shortage
+        });
+      }
+      const workers = Number(input.workers || 0);
+      const dayWage = Number(input.dayWage || 0);
+      const labor = input.laborDirect != null && input.laborDirect !== "" ? r2(input.laborDirect) : workers > 0 ? r2(workers * dayWage) : r2((rec.laborPerUnit || 0) * qty);
+      const overhead = input.overheadPerUnit != null && input.overheadPerUnit !== "" ? r2(Number(input.overheadPerUnit) * qty) : r2(rec.overheadPerUnit * qty);
+      const extra = input.extraPerUnit != null && input.extraPerUnit !== "" ? r2(Number(input.extraPerUnit) * qty) : r2(rec.extraPerUnit * qty);
+      const wasteCost = r2((input.waste || []).reduce((s, w) => s + (Number(w.cost) || 0), 0));
+      const total = r2(materialCost + labor + overhead + extra + wasteCost);
+      const unitCost = qty > 0 ? r2(total / qty) : 0;
+      const salePrice = r2(product.salePrice || 0);
+      const profit = r2(salePrice - unitCost);
+      const margin = salePrice > 0 ? r2(profit / salePrice * 100) : 0;
+      return {
+        productId: product.id,
+        productName: product.name,
+        qty,
+        recipe: rec,
+        rows,
+        materialCost: r2(materialCost),
+        labor,
+        overhead,
+        extra,
+        wasteCost,
+        total,
+        unitCost,
+        salePrice,
+        profit,
+        margin,
+        shortage
+      };
+    }
+    function createProduction(input) {
+      const d2 = doc();
+      const calc = computeProduction(input);
+      const qty = calc.qty;
+      const actualQty = input.actualQty != null && input.actualQty !== "" ? Number(input.actualQty) : qty;
+      if (actualQty <= 0) throw new Error("\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0641\u0639\u0644\u064A\u0629 \u064A\u062C\u0628 \u0623\u0646 \u062A\u0643\u0648\u0646 \u0623\u0643\u0628\u0631 \u0645\u0646 \u0635\u0641\u0631");
+      if (calc.shortage && !d2.settings.allowNegativeStock) {
+        const missing = calc.rows.filter((r) => r.shortage > 0).map((r) => `${r.itemName} (\u0646\u0627\u0642\u0635 ${r.shortage})`).join("\u060C ");
+        throw new Error("\u062E\u0627\u0645\u0627\u062A \u063A\u064A\u0631 \u0645\u062A\u0648\u0641\u0631\u0629: " + missing);
+      }
+      const product = st2.findItem(calc.productId);
+      const order = {
+        id: dbm2.newId(),
+        no: dbm2.nextNumber("production"),
+        date: input.date ? new Date(input.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        productId: product.id,
+        productName: product.name,
+        recipeId: calc.recipe.id,
+        recipeVersion: calc.recipe.version,
+        recipeSnapshot: JSON.parse(JSON.stringify(calc.recipe)),
+        plannedQty: qty,
+        actualQty: r3(actualQty),
+        components: [],
+        materialCost: 0,
+        laborCost: calc.labor,
+        overheadCost: calc.overhead,
+        extraCost: calc.extra,
+        waste: [],
+        wasteCost: 0,
+        totalCost: 0,
+        unitCost: 0,
+        notes: input.notes || "",
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      for (const row of calc.rows) {
+        const item = st2.findItem(row.itemId);
+        const res = st2.consume(item, row.qty);
+        st2.movement({
+          date: order.date,
+          itemId: item.id,
+          kind: "production_out",
+          qty: -row.qty,
+          unitCost: res.unitCost,
+          refType: "production",
+          refId: order.id,
+          refNo: order.no,
+          note: "\u0627\u0633\u062A\u0647\u0644\u0627\u0643 \u0625\u0646\u062A\u0627\u062C " + product.name
+        });
+        order.components.push({
+          itemId: item.id,
+          itemName: item.name,
+          unit: item.unit,
+          qtyPerUnit: row.qtyPerUnit,
+          qty: row.qty,
+          unitCost: res.unitCost,
+          cost: res.cost
+        });
+        order.materialCost = r2(order.materialCost + res.cost);
+      }
+      for (const w of input.waste || []) {
+        if (!w.itemId || !(Number(w.qty) > 0)) continue;
+        const item = st2.findItem(w.itemId);
+        const res = st2.consume(item, Number(w.qty));
+        st2.movement({
+          date: order.date,
+          itemId: item.id,
+          kind: "waste",
+          qty: -Number(w.qty),
+          unitCost: res.unitCost,
+          refType: "production",
+          refId: order.id,
+          refNo: order.no,
+          note: "\u0647\u0627\u0644\u0643: " + (w.reason || "")
+        });
+        order.waste.push({ itemId: item.id, itemName: item.name, qty: r3(w.qty), unitCost: res.unitCost, cost: res.cost, reason: w.reason || "" });
+        order.wasteCost = r2(order.wasteCost + res.cost);
+      }
+      order.totalCost = r2(order.materialCost + order.laborCost + order.overheadCost + order.extraCost + order.wasteCost);
+      order.unitCost = r2(order.totalCost / order.actualQty);
+      st2.addBatch(product, {
+        qty: order.actualQty,
+        unitPrice: order.unitCost,
+        date: order.date,
+        refType: "production",
+        refId: order.id,
+        note: "\u0625\u0646\u062A\u0627\u062C " + order.no
+      });
+      st2.movement({
+        date: order.date,
+        itemId: product.id,
+        kind: "production_in",
+        qty: order.actualQty,
+        unitCost: order.unitCost,
+        refType: "production",
+        refId: order.id,
+        refNo: order.no,
+        note: "\u0625\u0646\u062A\u0627\u062C " + order.no
+      });
+      product.lastCost = order.unitCost;
+      d2.production.unshift(order);
+      dbm2.audit("production.create", `${order.no} - ${product.name} - ${order.actualQty} \u0648\u062D\u062F\u0629 \u0628\u062A\u0643\u0644\u0641\u0629 ${order.unitCost}`);
+      dbm2.save();
+      return order;
+    }
+    function customerById(id) {
+      return doc().customers.find((c) => c.id === id);
+    }
+    function customerBalance(id) {
+      const d2 = doc();
+      const c = customerById(id);
+      if (!c) return 0;
+      const sold = d2.sales.filter((s) => s.customerId === id).reduce((a, s) => a + s.total, 0);
+      const returned = d2.saleReturns.filter((r) => r.customerId === id).reduce((a, r) => a + r.total, 0);
+      const paidOnInvoice = d2.sales.filter((s) => s.customerId === id).reduce((a, s) => a + (Number(s.paid) || 0), 0);
+      const paid = d2.payments.filter((p) => p.type === "customer" && p.partyId === id).reduce((a, p) => a + p.amount, 0);
+      return r2((Number(c.opening) || 0) + sold - returned - paidOnInvoice - paid);
+    }
+    function createSale(input) {
+      const d2 = doc();
+      const customer = customerById(input.customerId);
+      if (!customer) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0639\u0645\u064A\u0644");
+      const lines = (input.lines || []).filter((l) => l.itemId && Number(l.qty) > 0);
+      if (!lines.length) throw new Error("\u0623\u0636\u0641 \u0635\u0646\u0641\u0627\u064B \u0648\u0627\u062D\u062F\u0627\u064B \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
+      const sale = {
+        id: dbm2.newId(),
+        no: dbm2.nextNumber("sale"),
+        date: input.date ? new Date(input.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        customerId: customer.id,
+        customerName: customer.name,
+        lines: [],
+        discount: r2(input.discount || 0),
+        total: 0,
+        costTotal: 0,
+        profit: 0,
+        paid: 0,
+        method: input.method || "\u0646\u0642\u062F\u064A",
+        notes: input.notes || "",
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      let gross = 0, cost = 0;
+      for (const l of lines) {
+        const item = st2.findItem(l.itemId);
+        if (item.kind !== "finished") throw new Error(`\xAB${item.name}\xBB \u0644\u064A\u0633 \u0645\u0646\u062A\u062C\u0627\u064B \u0646\u0647\u0627\u0626\u064A\u0627\u064B`);
+        const qty = Number(l.qty);
+        const price = r2(l.unitPrice);
+        const disc = r2(l.discount || 0);
+        const res = st2.consume(item, qty);
+        st2.movement({
+          date: sale.date,
+          itemId: item.id,
+          kind: "sale",
+          qty: -qty,
+          unitCost: res.unitCost,
+          refType: "sale",
+          refId: sale.id,
+          refNo: sale.no,
+          note: "\u0628\u064A\u0639 \u0644\u0644\u0639\u0645\u064A\u0644 " + customer.name
+        });
+        const lineTotal = r2(qty * price - disc);
+        gross += lineTotal;
+        cost += res.cost;
+        sale.lines.push({
+          itemId: item.id,
+          itemName: item.name,
+          unit: item.unit,
+          qty: r3(qty),
+          unitPrice: price,
+          discount: disc,
+          lineTotal,
+          unitCost: res.unitCost,
+          cost: res.cost
+        });
+      }
+      sale.total = r2(gross - sale.discount);
+      sale.costTotal = r2(cost);
+      sale.profit = r2(sale.total - sale.costTotal);
+      const paid = Math.min(r2(input.paid || 0), sale.total);
+      sale.paid = paid;
+      sale.remaining = r2(sale.total - paid);
+      d2.sales.unshift(sale);
+      if (paid > 0) {
+        treasury({
+          date: sale.date,
+          dir: "in",
+          amount: paid,
+          reason: "\u062A\u062D\u0635\u064A\u0644 \u0645\u0639 \u0641\u0627\u062A\u0648\u0631\u0629 \u0628\u064A\u0639",
+          party: customer.name,
+          refType: "sale",
+          refId: sale.id,
+          refNo: sale.no
+        });
+      }
+      dbm2.audit("sale.create", `${sale.no} - ${customer.name} - ${sale.total}`);
+      dbm2.save();
+      return sale;
+    }
+    function createSaleReturn(input) {
+      const d2 = doc();
+      const sale = d2.sales.find((s) => s.id === input.saleId);
+      if (!sale) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629");
+      const lines = (input.lines || []).filter((l) => l.itemId && Number(l.qty) > 0);
+      if (!lines.length) throw new Error("\u062D\u062F\u062F \u0627\u0644\u0623\u0635\u0646\u0627\u0641 \u0627\u0644\u0645\u0631\u062A\u062C\u0639\u0629");
+      const ret = {
+        id: dbm2.newId(),
+        no: dbm2.nextNumber("return"),
+        date: input.date ? new Date(input.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        saleId: sale.id,
+        saleNo: sale.no,
+        customerId: sale.customerId,
+        customerName: sale.customerName,
+        lines: [],
+        total: 0,
+        costTotal: 0,
+        refund: r2(input.refund || 0),
+        notes: input.notes || ""
+      };
+      for (const l of lines) {
+        const item = st2.findItem(l.itemId);
+        const qty = Number(l.qty);
+        const cost = r2(item.avgCost || 0);
+        st2.addBatch(item, { qty, unitPrice: cost, date: ret.date, refType: "sale_return", refId: ret.id, note: "\u0645\u0631\u062A\u062C\u0639 " + sale.no });
+        st2.movement({
+          date: ret.date,
+          itemId: item.id,
+          kind: "return",
+          qty,
+          unitCost: cost,
+          refType: "sale_return",
+          refId: ret.id,
+          refNo: ret.no,
+          note: "\u0645\u0631\u062A\u062C\u0639 \u0645\u0646 " + sale.customerName
+        });
+        const lineTotal = r2(qty * Number(l.unitPrice || 0));
+        ret.lines.push({ itemId: item.id, itemName: item.name, qty: r3(qty), unitPrice: r2(l.unitPrice), lineTotal, cost });
+        ret.total = r2(ret.total + lineTotal);
+        ret.costTotal = r2(ret.costTotal + cost * qty);
+      }
+      d2.saleReturns.unshift(ret);
+      if (ret.refund > 0) {
+        treasury({ date: ret.date, dir: "out", amount: ret.refund, reason: "\u0631\u062F \u0645\u0628\u0644\u063A \u0645\u0631\u062A\u062C\u0639", party: sale.customerName, refType: "sale_return", refId: ret.id, refNo: ret.no });
+      }
+      dbm2.audit("sale.return", `${ret.no} - ${sale.no} - ${ret.total}`);
+      dbm2.save();
+      return ret;
+    }
+    function createPayment(input) {
+      const d2 = doc();
+      const amount = r2(input.amount);
+      if (!(amount > 0)) throw new Error("\u0623\u062F\u062E\u0644 \u0645\u0628\u0644\u063A\u0627\u064B \u0635\u062D\u064A\u062D\u0627\u064B");
+      const type = input.type === "supplier" ? "supplier" : "customer";
+      const party = type === "supplier" ? supplierById(input.partyId) : customerById(input.partyId);
+      if (!party) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0637\u0631\u0641");
+      const p = {
+        id: dbm2.newId(),
+        no: dbm2.nextNumber(type === "supplier" ? "payment" : "receipt"),
+        date: input.date ? new Date(input.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        type,
+        partyId: party.id,
+        partyName: party.name,
+        amount,
+        method: input.method || "\u0646\u0642\u062F\u064A",
+        refNo: input.refNo || "",
+        notes: input.notes || ""
+      };
+      d2.payments.unshift(p);
+      treasury({
+        date: p.date,
+        dir: type === "supplier" ? "out" : "in",
+        amount,
+        reason: type === "supplier" ? "\u0633\u062F\u0627\u062F \u0645\u0648\u0631\u062F" : "\u062A\u062D\u0635\u064A\u0644 \u0645\u0646 \u0639\u0645\u064A\u0644",
+        party: party.name,
+        refType: "payment",
+        refId: p.id,
+        refNo: p.no
+      });
+      dbm2.audit("payment.create", `${p.no} - ${party.name} - ${amount}`);
+      dbm2.save();
+      return p;
+    }
+    function createExpense(input) {
+      const d2 = doc();
+      const amount = r2(input.amount);
+      if (!(amount > 0)) throw new Error("\u0623\u062F\u062E\u0644 \u0645\u0628\u0644\u063A\u0627\u064B \u0635\u062D\u064A\u062D\u0627\u064B");
+      const e = {
+        id: dbm2.newId(),
+        no: dbm2.nextNumber("expense"),
+        date: input.date ? new Date(input.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        category: input.category || "\u0623\u062E\u0631\u0649",
+        amount,
+        payee: input.payee || "",
+        method: input.method || "\u0646\u0642\u062F\u064A",
+        notes: input.notes || ""
+      };
+      d2.expenses.unshift(e);
+      treasury({ date: e.date, dir: "out", amount, reason: "\u0645\u0635\u0631\u0648\u0641: " + e.category, party: e.payee, refType: "expense", refId: e.id, refNo: e.no });
+      dbm2.audit("expense.create", `${e.no} - ${e.category} - ${amount}`);
+      dbm2.save();
+      return e;
+    }
+    function adjustStock(input) {
+      const d2 = doc();
+      const item = st2.findItem(input.itemId);
+      const counted = Number(input.counted);
+      if (!(counted >= 0)) throw new Error("\u0623\u062F\u062E\u0644 \u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0641\u0639\u0644\u064A\u0629");
+      const diff = r3(counted - Number(item.qty || 0));
+      if (Math.abs(diff) < 1e-4) throw new Error("\u0644\u0627 \u064A\u0648\u062C\u062F \u0641\u0631\u0642");
+      const unitCost = r2(input.unitCost != null && input.unitCost !== "" ? input.unitCost : item.avgCost);
+      const adj = {
+        id: dbm2.newId(),
+        no: dbm2.nextNumber("adjust"),
+        date: input.date ? new Date(input.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        itemId: item.id,
+        itemName: item.name,
+        before: item.qty,
+        counted: r3(counted),
+        diff,
+        unitCost,
+        value: r2(Math.abs(diff) * unitCost),
+        reason: input.reason || "",
+        notes: input.notes || ""
+      };
+      if (diff > 0) st2.addBatch(item, { qty: diff, unitPrice: unitCost, date: adj.date, refType: "adjust", refId: adj.id, note: "\u062A\u0633\u0648\u064A\u0629 \u062C\u0631\u062F" });
+      else st2.consume(item, Math.abs(diff));
+      st2.movement({ date: adj.date, itemId: item.id, kind: "adjust", qty: diff, unitCost, refType: "adjust", refId: adj.id, refNo: adj.no, note: "\u062C\u0631\u062F: " + adj.reason });
+      d2.adjustments.unshift(adj);
+      dbm2.audit("stock.adjust", `${adj.no} - ${item.name} - ${diff}`);
+      dbm2.save();
+      return adj;
+    }
+    module2.exports = {
+      treasury,
+      treasuryBalance,
+      supplierBalance,
+      customerBalance,
+      savePurchase,
+      saveRecipe,
+      recipeFor,
+      computeProduction,
+      createProduction,
+      createSale,
+      createSaleReturn,
+      createPayment,
+      createExpense,
+      adjustStock
+    };
+  }
+});
+
+// lib/reports.js
+var require_reports = __commonJS({
+  "lib/reports.js"(exports2, module2) {
+    "use strict";
+    var dbm2 = require_db();
+    var biz2 = require_biz();
+    var r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    var r3 = (n) => Math.round((Number(n) || 0) * 1e3) / 1e3;
+    var doc = () => dbm2.load();
+    var day = (iso) => (iso || "").slice(0, 10);
+    var month = (iso) => (iso || "").slice(0, 7);
+    function inRange(iso, from, to) {
+      const d2 = day(iso);
+      if (from && d2 < from) return false;
+      if (to && d2 > to) return false;
+      return true;
+    }
+    function salesRows(from, to) {
+      return doc().sales.filter((s) => inRange(s.date, from, to));
+    }
+    function purchaseRows(from, to) {
+      return doc().purchases.filter((p) => inRange(p.date, from, to));
+    }
+    function productionRows(from, to) {
+      return doc().production.filter((p) => inRange(p.date, from, to));
+    }
+    function expenseRows(from, to) {
+      return doc().expenses.filter((e) => inRange(e.date, from, to));
+    }
+    var REPORTS = {};
+    REPORTS.sales_daily = ({ from, to }) => {
+      const map = /* @__PURE__ */ new Map();
+      for (const s of salesRows(from, to)) {
+        const k = day(s.date);
+        const cur = map.get(k) || { day: k, count: 0, total: 0, cost: 0, profit: 0, paid: 0 };
+        cur.count++;
+        cur.total += s.total;
+        cur.cost += s.costTotal;
+        cur.profit += s.profit;
+        cur.paid += s.paid;
+        map.set(k, cur);
+      }
+      const rows = [...map.values()].sort((a, b) => a.day.localeCompare(b.day)).map((r) => [r.day, r.count, r2(r.total), r2(r.cost), r2(r.profit), r2(r.total - r.paid)]);
+      return { title: "\u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u064A\u0648\u0645\u064A\u0629", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631", "\u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u0627\u0644\u0631\u0628\u062D", "\u063A\u064A\u0631 \u0627\u0644\u0645\u062D\u0635\u0651\u0644"], rows, totals: sumRows(rows, [2, 3, 4, 5]) };
+    };
+    REPORTS.sales_monthly = ({ from, to }) => {
+      const map = /* @__PURE__ */ new Map();
+      for (const s of salesRows(from, to)) {
+        const k = month(s.date);
+        const cur = map.get(k) || { m: k, count: 0, total: 0, cost: 0, profit: 0 };
+        cur.count++;
+        cur.total += s.total;
+        cur.cost += s.costTotal;
+        cur.profit += s.profit;
+        map.set(k, cur);
+      }
+      const rows = [...map.values()].sort((a, b) => a.m.localeCompare(b.m)).map((r) => [r.m, r.count, r2(r.total), r2(r.cost), r2(r.profit)]);
+      return { title: "\u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u0634\u0647\u0631\u064A\u0629", head: ["\u0627\u0644\u0634\u0647\u0631", "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631", "\u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u0627\u0644\u0631\u0628\u062D"], rows, totals: sumRows(rows, [2, 3, 4]) };
+    };
+    REPORTS.purchases = ({ from, to }) => {
+      const rows = purchaseRows(from, to).map((p) => [
+        day(p.date),
+        p.no,
+        p.supplierName,
+        r2(p.gross),
+        r2(p.transport + p.loading),
+        r2(p.total),
+        r2(p.paid),
+        r2(p.total - p.paid)
+      ]).sort((a, b) => a[0].localeCompare(b[0]));
+      return { title: "\u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629", "\u0627\u0644\u0645\u0648\u0631\u062F", "\u0642\u064A\u0645\u0629 \u0627\u0644\u0623\u0635\u0646\u0627\u0641", "\u0646\u0642\u0644 \u0648\u062A\u062D\u0645\u064A\u0644", "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", "\u0627\u0644\u0645\u062F\u0641\u0648\u0639", "\u0627\u0644\u0645\u062A\u0628\u0642\u064A"], rows, totals: sumRows(rows, [3, 4, 5, 6, 7]) };
+    };
+    REPORTS.stock_move = ({ from, to, itemId }) => {
+      let list = doc().movements.filter((m) => inRange(m.date, from, to));
+      if (itemId) list = list.filter((m) => m.itemId === itemId);
+      const rows = list.slice().sort((a, b) => (a.date || "").localeCompare(b.date)).map((m) => [
+        day(m.date),
+        m.itemName,
+        kindName(m.kind),
+        r3(m.qty),
+        r2(m.unitCost),
+        r2(m.cost),
+        m.refNo || "",
+        m.note || ""
+      ]);
+      return { title: "\u062D\u0631\u0643\u0629 \u0627\u0644\u0645\u062E\u0632\u0648\u0646", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0635\u0646\u0641", "\u0646\u0648\u0639 \u0627\u0644\u062D\u0631\u0643\u0629", "\u0627\u0644\u0643\u0645\u064A\u0629", "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0648\u062D\u062F\u0629", "\u0627\u0644\u0642\u064A\u0645\u0629", "\u0627\u0644\u0645\u0633\u062A\u0646\u062F", "\u0645\u0644\u0627\u062D\u0638\u0627\u062A"], rows };
+    };
+    function kindName(k) {
+      return { purchase: "\u0634\u0631\u0627\u0621", production_in: "\u0625\u0646\u062A\u0627\u062C (\u0648\u0627\u0631\u062F)", production_out: "\u0627\u0633\u062A\u0647\u0644\u0627\u0643 \u0625\u0646\u062A\u0627\u062C", sale: "\u0628\u064A\u0639", return: "\u0645\u0631\u062A\u062C\u0639", adjust: "\u062A\u0633\u0648\u064A\u0629 \u062C\u0631\u062F", waste: "\u0647\u0627\u0644\u0643" }[k] || k;
+    }
+    REPORTS.raw_balance = () => {
+      const rows = doc().items.filter((i) => i.kind === "raw").sort((a, b) => a.name.localeCompare(b.name, "ar")).map((i) => [i.code || "", i.name, i.unit || "", r3(i.qty), r2(i.avgCost), r2(i.stockValue), r3(i.minQty || 0), i.qty <= (i.minQty || 0) ? "\u0646\u0627\u0642\u0635" : ""]);
+      return { title: "\u0623\u0631\u0635\u062F\u0629 \u0627\u0644\u062E\u0627\u0645\u0627\u062A", head: ["\u0627\u0644\u0643\u0648\u062F", "\u0627\u0644\u062E\u0627\u0645\u0629", "\u0627\u0644\u0648\u062D\u062F\u0629", "\u0627\u0644\u0631\u0635\u064A\u062F", "\u0645\u062A\u0648\u0633\u0637 \u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u0642\u064A\u0645\u0629 \u0627\u0644\u0631\u0635\u064A\u062F", "\u062D\u062F \u0627\u0644\u0637\u0644\u0628", "\u0627\u0644\u062D\u0627\u0644\u0629"], rows, totals: sumRows(rows, [5]) };
+    };
+    REPORTS.finished_balance = () => {
+      const rows = doc().items.filter((i) => i.kind === "finished").sort((a, b) => a.name.localeCompare(b.name, "ar")).map((i) => [i.code || "", i.name, i.unit || "", r3(i.qty), r2(i.avgCost), r2(i.stockValue), r2(i.salePrice || 0), r2((i.salePrice || 0) - i.avgCost)]);
+      return { title: "\u0623\u0631\u0635\u062F\u0629 \u0627\u0644\u0645\u0646\u062A\u062C\u0627\u062A \u0627\u0644\u0646\u0647\u0627\u0626\u064A\u0629", head: ["\u0627\u0644\u0643\u0648\u062F", "\u0627\u0644\u0645\u0646\u062A\u062C", "\u0627\u0644\u0648\u062D\u062F\u0629", "\u0627\u0644\u0631\u0635\u064A\u062F", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u062E\u0632\u0648\u0646", "\u0633\u0639\u0631 \u0627\u0644\u0628\u064A\u0639", "\u0631\u0628\u062D \u0627\u0644\u0648\u062D\u062F\u0629"], rows, totals: sumRows(rows, [5]) };
+    };
+    REPORTS.production = ({ from, to }) => {
+      const rows = productionRows(from, to).map((p) => [
+        day(p.date),
+        p.no,
+        p.productName,
+        r3(p.plannedQty),
+        r3(p.actualQty),
+        r2(p.materialCost),
+        r2(p.laborCost),
+        r2(p.wasteCost),
+        r2(p.totalCost),
+        r2(p.unitCost)
+      ]).sort((a, b) => a[0].localeCompare(b[0]));
+      return { title: "\u0627\u0644\u0625\u0646\u062A\u0627\u062C", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0623\u0645\u0631", "\u0627\u0644\u0645\u0646\u062A\u062C", "\u0627\u0644\u0645\u062E\u0637\u0637", "\u0627\u0644\u0645\u0646\u062A\u062C \u0641\u0639\u0644\u064A\u0627\u064B", "\u062E\u0627\u0645\u0627\u062A", "\u0639\u0645\u0627\u0644\u0629", "\u0647\u0627\u0644\u0643", "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0648\u062D\u062F\u0629"], rows, totals: sumRows(rows, [5, 6, 7, 8]) };
+    };
+    REPORTS.consumption = ({ from, to }) => {
+      const map = /* @__PURE__ */ new Map();
+      for (const p of productionRows(from, to)) {
+        for (const c of p.components) {
+          const cur = map.get(c.itemId) || { name: c.itemName, unit: c.unit, qty: 0, cost: 0 };
+          cur.qty += c.qty;
+          cur.cost += c.cost;
+          map.set(c.itemId, cur);
+        }
+      }
+      const rows = [...map.values()].sort((a, b) => b.cost - a.cost).map((r) => [r.name, r.unit || "", r3(r.qty), r2(r.cost)]);
+      return { title: "\u0627\u0633\u062A\u0647\u0644\u0627\u0643 \u0627\u0644\u062E\u0627\u0645\u0627\u062A", head: ["\u0627\u0644\u062E\u0627\u0645\u0629", "\u0627\u0644\u0648\u062D\u062F\u0629", "\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0645\u0633\u062A\u0647\u0644\u0643\u0629", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629"], rows, totals: sumRows(rows, [3]) };
+    };
+    REPORTS.waste = ({ from, to }) => {
+      const rows = [];
+      for (const p of productionRows(from, to)) {
+        for (const w of p.waste || []) rows.push([day(p.date), p.no, w.itemName, r3(w.qty), r2(w.cost), w.reason || ""]);
+      }
+      return { title: "\u0627\u0644\u0647\u0627\u0644\u0643 \u0648\u0627\u0644\u0641\u0627\u0642\u062F", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0623\u0645\u0631", "\u0627\u0644\u062E\u0627\u0645\u0629", "\u0627\u0644\u0643\u0645\u064A\u0629", "\u0627\u0644\u0642\u064A\u0645\u0629", "\u0627\u0644\u0633\u0628\u0628"], rows, totals: sumRows(rows, [4]) };
+    };
+    REPORTS.product_cost = () => {
+      const d2 = doc();
+      const rows = d2.items.filter((i) => i.kind === "finished").map((i) => {
+        const rec = d2.recipes.filter((r) => r.productId === i.id && r.active).sort((a, b) => b.version - a.version)[0];
+        return [
+          i.name,
+          rec ? rec.version : "-",
+          r2(i.avgCost),
+          r2(i.salePrice || 0),
+          r2((i.salePrice || 0) - i.avgCost),
+          i.salePrice > 0 ? r2((i.salePrice - i.avgCost) / i.salePrice * 100) : 0
+        ];
+      });
+      return { title: "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u0646\u062A\u062C\u0627\u062A", head: ["\u0627\u0644\u0645\u0646\u062A\u062C", "\u0625\u0635\u062F\u0627\u0631 \u0627\u0644\u0648\u0635\u0641\u0629", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u062D\u0627\u0644\u064A\u0629", "\u0633\u0639\u0631 \u0627\u0644\u0628\u064A\u0639", "\u0631\u0628\u062D \u0627\u0644\u0648\u062D\u062F\u0629", "\u0627\u0644\u0647\u0627\u0645\u0634 %"], rows };
+    };
+    REPORTS.profit_product = ({ from, to }) => {
+      const map = /* @__PURE__ */ new Map();
+      for (const s of salesRows(from, to)) {
+        for (const l of s.lines) {
+          const cur = map.get(l.itemId) || { name: l.itemName, qty: 0, total: 0, cost: 0 };
+          cur.qty += l.qty;
+          cur.total += l.lineTotal;
+          cur.cost += l.cost;
+          map.set(l.itemId, cur);
+        }
+      }
+      const rows = [...map.values()].sort((a, b) => b.total - b.cost - (a.total - a.cost)).map((r) => [r.name, r3(r.qty), r2(r.total), r2(r.cost), r2(r.total - r.cost), r.total > 0 ? r2((r.total - r.cost) / r.total * 100) : 0]);
+      return { title: "\u0627\u0644\u0631\u0628\u062D \u0644\u0643\u0644 \u0645\u0646\u062A\u062C", head: ["\u0627\u0644\u0645\u0646\u062A\u062C", "\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0645\u0628\u0627\u0639\u0629", "\u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u0627\u0644\u0631\u0628\u062D", "\u0627\u0644\u0647\u0627\u0645\u0634 %"], rows, totals: sumRows(rows, [1, 2, 3, 4]) };
+    };
+    REPORTS.expenses = ({ from, to }) => {
+      const map = /* @__PURE__ */ new Map();
+      for (const e of expenseRows(from, to)) {
+        const cur = map.get(e.category) || { c: e.category, count: 0, amount: 0 };
+        cur.count++;
+        cur.amount += e.amount;
+        map.set(e.category, cur);
+      }
+      const rows = [...map.values()].sort((a, b) => b.amount - a.amount).map((r) => [r.c, r.count, r2(r.amount)]);
+      return { title: "\u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A", head: ["\u0627\u0644\u0628\u0646\u062F", "\u0639\u062F\u062F \u0627\u0644\u062D\u0631\u0643\u0627\u062A", "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A"], rows, totals: sumRows(rows, [2]) };
+    };
+    REPORTS.pnl = ({ from, to }) => {
+      const sales = salesRows(from, to);
+      const salesTotal = r2(sales.reduce((a, s) => a + s.total, 0));
+      const cogs = r2(sales.reduce((a, s) => a + s.costTotal, 0));
+      const returns = r2(doc().saleReturns.filter((x) => inRange(x.date, from, to)).reduce((a, x) => a + x.total, 0));
+      const expenses = r2(expenseRows(from, to).reduce((a, e) => a + e.amount, 0));
+      const grossProfit = r2(salesTotal - returns - cogs);
+      const net = r2(grossProfit - expenses);
+      const rows = [
+        ["\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", salesTotal],
+        ["\u0645\u0631\u062A\u062C\u0639 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", -returns],
+        ["\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0628\u0636\u0627\u0639\u0629 \u0627\u0644\u0645\u0628\u0627\u0639\u0629", -cogs],
+        ["\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0631\u0628\u062D", grossProfit],
+        ["\u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0627\u0644\u062A\u0634\u063A\u064A\u0644\u064A\u0629 \u0648\u0627\u0644\u0625\u062F\u0627\u0631\u064A\u0629", -expenses],
+        ["\u0635\u0627\u0641\u064A \u0627\u0644\u0631\u0628\u062D", net]
+      ].map((r) => [r[0], r2(r[1])]);
+      return { title: "\u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0648\u0627\u0644\u062E\u0633\u0627\u0626\u0631", head: ["\u0627\u0644\u0628\u064A\u0627\u0646", "\u0627\u0644\u0645\u0628\u0644\u063A"], rows };
+    };
+    REPORTS.customers_debts = () => {
+      const d2 = doc();
+      const rows = d2.customers.map((c) => {
+        const bal = biz2.customerBalance(c.id);
+        const sales = d2.sales.filter((s) => s.customerId === c.id);
+        const last = sales.slice().sort((a, b) => (b.date || "").localeCompare(a.date || ""))[0];
+        return [c.name, c.phone || "", sales.length, r2(sales.reduce((a, s) => a + s.total, 0)), bal, last ? day(last.date) : "-"];
+      }).filter((r) => r[4] !== 0 || r[2] > 0).sort((a, b) => b[4] - a[4]);
+      return { title: "\u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u0648\u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0627\u062A", head: ["\u0627\u0644\u0639\u0645\u064A\u0644", "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646", "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631", "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", "\u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0629", "\u0622\u062E\u0631 \u0634\u0631\u0627\u0621"], rows, totals: sumRows(rows, [3, 4]) };
+    };
+    REPORTS.suppliers_payables = () => {
+      const d2 = doc();
+      const rows = d2.suppliers.map((s) => {
+        const bal = biz2.supplierBalance(s.id);
+        const pur = d2.purchases.filter((p) => p.supplierId === s.id);
+        return [s.name, s.phone || "", pur.length, r2(pur.reduce((a, p) => a + p.total, 0)), bal];
+      }).filter((r) => r[4] !== 0 || r[2] > 0).sort((a, b) => b[4] - a[4]);
+      return { title: "\u0627\u0644\u0645\u0648\u0631\u062F\u0648\u0646 \u0648\u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0627\u062A", head: ["\u0627\u0644\u0645\u0648\u0631\u062F", "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646", "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631", "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A", "\u0627\u0644\u0645\u0633\u062A\u062D\u0642"], rows, totals: sumRows(rows, [3, 4]) };
+    };
+    REPORTS.treasury_flow = ({ from, to }) => {
+      const list = doc().treasury.filter((t) => inRange(t.date, from, to));
+      const rows = list.slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map((t) => [day(t.date), t.dir === "in" ? "\u0642\u0628\u0636" : "\u062F\u0641\u0639", r2(t.amount), t.reason, t.party || "", t.refNo || ""]);
+      const tin = r2(list.filter((t) => t.dir === "in").reduce((a, t) => a + t.amount, 0));
+      const tout = r2(list.filter((t) => t.dir === "out").reduce((a, t) => a + t.amount, 0));
+      return { title: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629 \u0648\u0627\u0644\u062A\u062F\u0641\u0642\u0627\u062A \u0627\u0644\u0646\u0642\u062F\u064A\u0629", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0646\u0648\u0639", "\u0627\u0644\u0645\u0628\u0644\u063A", "\u0627\u0644\u0633\u0628\u0628", "\u0627\u0644\u0637\u0631\u0641", "\u0627\u0644\u0645\u0633\u062A\u0646\u062F"], rows, totals: ["\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", "", r2(tin - tout), "\u0642\u0628\u0636 " + tin + " / \u062F\u0641\u0639 " + tout, "", ""] };
+    };
+    REPORTS.price_compare = ({ from, to }) => {
+      const map = /* @__PURE__ */ new Map();
+      for (const p of purchaseRows(from, to)) {
+        for (const l of p.lines) {
+          const key = l.itemId + "|" + month(p.date);
+          const cur = map.get(key) || { name: l.itemName, m: month(p.date), qty: 0, value: 0, min: Infinity, max: 0 };
+          cur.qty += l.qty;
+          cur.value += l.unitCost * l.qty;
+          cur.min = Math.min(cur.min, l.unitCost);
+          cur.max = Math.max(cur.max, l.unitCost);
+          map.set(key, cur);
+        }
+      }
+      const rows = [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "ar") || a.m.localeCompare(b.m)).map((r) => [r.name, r.m, r3(r.qty), r2(r.value / r.qty), r2(r.min), r2(r.max)]);
+      return { title: "\u0645\u0642\u0627\u0631\u0646\u0629 \u0623\u0633\u0639\u0627\u0631 \u0634\u0631\u0627\u0621 \u0627\u0644\u062E\u0627\u0645\u0627\u062A", head: ["\u0627\u0644\u062E\u0627\u0645\u0629", "\u0627\u0644\u0634\u0647\u0631", "\u0627\u0644\u0643\u0645\u064A\u0629", "\u0645\u062A\u0648\u0633\u0637 \u0627\u0644\u0633\u0639\u0631", "\u0623\u0642\u0644 \u0633\u0639\u0631", "\u0623\u0639\u0644\u0649 \u0633\u0639\u0631"], rows };
+    };
+    REPORTS.production_vs_sale = ({ from, to }) => {
+      const d2 = doc();
+      const sold = /* @__PURE__ */ new Map();
+      for (const s of salesRows(from, to)) for (const l of s.lines) {
+        const cur = sold.get(l.itemId) || { qty: 0, total: 0, cost: 0 };
+        cur.qty += l.qty;
+        cur.total += l.lineTotal;
+        cur.cost += l.cost;
+        sold.set(l.itemId, cur);
+      }
+      const rows = productionRows(from, to).map((p) => {
+        const s = sold.get(p.productId) || { qty: 0, total: 0 };
+        return [p.productName, r3(p.actualQty), r2(p.unitCost), r2(d2.items.find((i) => i.id === p.productId)?.salePrice || 0), r3(s.qty), r2(s.total)];
+      });
+      return { title: "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0625\u0646\u062A\u0627\u062C \u0645\u0642\u0627\u0628\u0644 \u0633\u0639\u0631 \u0627\u0644\u0628\u064A\u0639", head: ["\u0627\u0644\u0645\u0646\u062A\u062C", "\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0645\u0646\u062A\u062C\u0629", "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0648\u062D\u062F\u0629", "\u0633\u0639\u0631 \u0627\u0644\u0628\u064A\u0639", "\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0645\u0628\u0627\u0639\u0629", "\u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A"], rows };
+    };
+    REPORTS.production_detail = ({ from, to }) => {
+      const rows = [];
+      for (const p of productionRows(from, to)) {
+        rows.push([day(p.date), p.no, p.productName, r3(p.actualQty), r2(p.unitCost), r2(p.totalCost), "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0645\u0631"]);
+        for (const c of p.components) rows.push(["", "", "  - " + c.itemName, r3(c.qty), r2(c.unitCost), r2(c.cost), ""]);
+      }
+      return { title: "\u062D\u0631\u0643\u0629 \u0623\u0648\u0627\u0645\u0631 \u0627\u0644\u0625\u0646\u062A\u0627\u062C \u0648\u062A\u0641\u0627\u0635\u064A\u0644\u0647\u0627", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0623\u0645\u0631", "\u0627\u0644\u0645\u0646\u062A\u062C / \u0627\u0644\u062E\u0627\u0645\u0629", "\u0627\u0644\u0643\u0645\u064A\u0629", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u0627\u0644\u0642\u064A\u0645\u0629", "\u0645\u0644\u0627\u062D\u0638\u0629"], rows };
+    };
+    REPORTS.employees_wages = () => {
+      const d2 = doc();
+      const rows = d2.employees.map((e) => {
+        const pays = d2.payrolls.filter((p) => p.employeeId === e.id);
+        const due = pays.reduce((a, p) => a + (p.net || 0), 0);
+        const paid = pays.reduce((a, p) => a + (p.paid || 0), 0);
+        return [e.name, e.wageType === "daily" ? "\u064A\u0648\u0645\u064A" : "\u0634\u0647\u0631\u064A", r2(e.wage), r2(due), r2(paid), r2(due - paid)];
+      });
+      return { title: "\u0627\u0644\u0645\u0648\u0638\u0641\u0648\u0646 \u0648\u0627\u0644\u0623\u062C\u0648\u0631", head: ["\u0627\u0644\u0645\u0648\u0638\u0641", "\u0646\u0648\u0639 \u0627\u0644\u0623\u062C\u0631", "\u0642\u064A\u0645\u0629 \u0627\u0644\u0623\u062C\u0631", "\u0627\u0644\u0645\u0633\u062A\u062D\u0642", "\u0627\u0644\u0645\u062F\u0641\u0648\u0639", "\u0627\u0644\u0645\u062A\u0628\u0642\u064A"], rows, totals: sumRows(rows, [3, 4, 5]) };
+    };
+    REPORTS.partners = () => {
+      const d2 = doc();
+      const rows = d2.partners.map((p) => {
+        const moves = d2.partnerMoves.filter((m) => m.partnerId === p.id);
+        const cap = moves.filter((m) => m.type === "capital").reduce((a, m) => a + m.amount, 0);
+        const wd = moves.filter((m) => m.type === "withdraw").reduce((a, m) => a + m.amount, 0);
+        return [p.name, r2(p.share || 0), r2(cap), r2(wd), r2(cap - wd)];
+      });
+      return { title: "\u062D\u0633\u0627\u0628\u0627\u062A \u0627\u0644\u0634\u0631\u0643\u0627\u0621", head: ["\u0627\u0644\u0634\u0631\u064A\u0643", "\u0646\u0633\u0628\u0629 \u0627\u0644\u0634\u0631\u0627\u0643\u0629 %", "\u0631\u0623\u0633 \u0627\u0644\u0645\u0627\u0644 \u0648\u0627\u0644\u0645\u0633\u0627\u0647\u0645\u0627\u062A", "\u0627\u0644\u0633\u062D\u0648\u0628\u0627\u062A", "\u0627\u0644\u0631\u0635\u064A\u062F"], rows, totals: sumRows(rows, [2, 3, 4]) };
+    };
+    REPORTS.sales_list = ({ from, to }) => {
+      const rows = salesRows(from, to).slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map((s) => [day(s.date), s.no, s.customerName, r2(s.total), r2(s.paid), r2(s.total - s.paid), r2(s.profit), s.method]);
+      return { title: "\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0628\u064A\u0639", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629", "\u0627\u0644\u0639\u0645\u064A\u0644", "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", "\u0627\u0644\u0645\u062F\u0641\u0648\u0639", "\u0627\u0644\u0645\u062A\u0628\u0642\u064A", "\u0627\u0644\u0631\u0628\u062D", "\u0627\u0644\u062F\u0641\u0639"], rows, totals: sumRows(rows, [3, 4, 5, 6]) };
+    };
+    function sumRows(rows, idx) {
+      const out = rows[0] ? rows[0].map((_, i) => idx.includes(i) ? 0 : "") : [];
+      for (const r of rows) for (const i of idx) out[i] = r2((Number(out[i]) || 0) + (Number(r[i]) || 0));
+      if (out.length) out[0] = "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A";
+      return out;
+    }
+    var REPORT_LIST = [
+      ["sales_daily", "\u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u064A\u0648\u0645\u064A\u0629"],
+      ["sales_monthly", "\u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u0634\u0647\u0631\u064A\u0629"],
+      ["sales_list", "\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0628\u064A\u0639"],
+      ["purchases", "\u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A"],
+      ["stock_move", "\u062D\u0631\u0643\u0629 \u0627\u0644\u0645\u062E\u0632\u0648\u0646"],
+      ["raw_balance", "\u0623\u0631\u0635\u062F\u0629 \u0627\u0644\u062E\u0627\u0645\u0627\u062A"],
+      ["finished_balance", "\u0623\u0631\u0635\u062F\u0629 \u0627\u0644\u0645\u0646\u062A\u062C\u0627\u062A \u0627\u0644\u0646\u0647\u0627\u0626\u064A\u0629"],
+      ["production", "\u0627\u0644\u0625\u0646\u062A\u0627\u062C"],
+      ["consumption", "\u0627\u0633\u062A\u0647\u0644\u0627\u0643 \u0627\u0644\u062E\u0627\u0645\u0627\u062A"],
+      ["waste", "\u0627\u0644\u0647\u0627\u0644\u0643 \u0648\u0627\u0644\u0641\u0627\u0642\u062F"],
+      ["product_cost", "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u0646\u062A\u062C\u0627\u062A"],
+      ["profit_product", "\u0627\u0644\u0631\u0628\u062D \u0644\u0643\u0644 \u0645\u0646\u062A\u062C"],
+      ["pnl", "\u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0648\u0627\u0644\u062E\u0633\u0627\u0626\u0631"],
+      ["expenses", "\u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A"],
+      ["customers_debts", "\u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u0648\u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0627\u062A"],
+      ["suppliers_payables", "\u0627\u0644\u0645\u0648\u0631\u062F\u0648\u0646 \u0648\u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0627\u062A"],
+      ["treasury_flow", "\u0627\u0644\u062E\u0632\u064A\u0646\u0629 \u0648\u0627\u0644\u062A\u062F\u0641\u0642\u0627\u062A"],
+      ["price_compare", "\u0645\u0642\u0627\u0631\u0646\u0629 \u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0634\u0631\u0627\u0621"],
+      ["production_vs_sale", "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0625\u0646\u062A\u0627\u062C \u0645\u0642\u0627\u0628\u0644 \u0627\u0644\u0628\u064A\u0639"],
+      ["production_detail", "\u062D\u0631\u0643\u0629 \u0623\u0648\u0627\u0645\u0631 \u0627\u0644\u0625\u0646\u062A\u0627\u062C"],
+      ["employees_wages", "\u0627\u0644\u0645\u0648\u0638\u0641\u0648\u0646 \u0648\u0627\u0644\u0623\u062C\u0648\u0631"],
+      ["partners", "\u062D\u0633\u0627\u0628\u0627\u062A \u0627\u0644\u0634\u0631\u0643\u0627\u0621"]
+    ];
+    function run(key, params) {
+      const fn = REPORTS[key];
+      if (!fn) throw new Error("\u062A\u0642\u0631\u064A\u0631 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641");
+      return fn(params || {});
+    }
+    function dashboard(from, to) {
+      const d2 = doc();
+      const sales = salesRows(from, to);
+      const pur = purchaseRows(from, to);
+      const exp = expenseRows(from, to);
+      const salesTotal = r2(sales.reduce((a, s) => a + s.total, 0));
+      const cogs = r2(sales.reduce((a, s) => a + s.costTotal, 0));
+      const expenses = r2(exp.reduce((a, e) => a + e.amount, 0));
+      const today = day((/* @__PURE__ */ new Date()).toISOString());
+      return {
+        salesTotal,
+        cogs,
+        grossProfit: r2(salesTotal - cogs),
+        expenses,
+        netProfit: r2(salesTotal - cogs - expenses),
+        purchasesTotal: r2(pur.reduce((a, p) => a + p.total, 0)),
+        treasury: biz2.treasuryBalance(),
+        stockValueRaw: r2(d2.items.filter((i) => i.kind === "raw").reduce((a, i) => a + (i.stockValue || 0), 0)),
+        stockValueFinished: r2(d2.items.filter((i) => i.kind === "finished").reduce((a, i) => a + (i.stockValue || 0), 0)),
+        products: d2.items.filter((i) => i.kind === "finished").length,
+        customersDebt: r2(d2.customers.reduce((a, c) => a + biz2.customerBalance(c.id), 0)),
+        suppliersDue: r2(d2.suppliers.reduce((a, s) => a + biz2.supplierBalance(s.id), 0)),
+        todaySales: r2(d2.sales.filter((s) => day(s.date) === today).reduce((a, s) => a + s.total, 0)),
+        todayPurchases: r2(d2.purchases.filter((p) => day(p.date) === today).reduce((a, p) => a + p.total, 0)),
+        todayExpenses: r2(d2.expenses.filter((e) => day(e.date) === today).reduce((a, e) => a + e.amount, 0)),
+        lowStock: d2.items.filter((i) => i.kind === "raw" && i.qty <= (i.minQty || 0)).map((i) => ({ id: i.id, name: i.name, qty: i.qty, minQty: i.minQty || 0, unit: i.unit })),
+        recentPurchases: d2.purchases.slice(0, 5).map((p) => ({ no: p.no, date: p.date, supplierName: p.supplierName, total: p.total })),
+        recentProduction: d2.production.slice(0, 5).map((p) => ({ no: p.no, date: p.date, productName: p.productName, actualQty: p.actualQty, unitCost: p.unitCost })),
+        recentSales: d2.sales.slice(0, 5).map((s) => ({ no: s.no, date: s.date, customerName: s.customerName, total: s.total })),
+        counts: { items: d2.items.length, suppliers: d2.suppliers.length, customers: d2.customers.length }
+      };
+    }
+    module2.exports = { REPORTS, REPORT_LIST, run, dashboard };
+  }
+});
+
+// lib/excel.js
+var require_excel = __commonJS({
+  "lib/excel.js"(exports2, module2) {
+    "use strict";
+    var XLSX = require("xlsx");
+    function build(sheets) {
+      const wb = XLSX.utils.book_new();
+      for (const s of sheets) {
+        const aoa = [];
+        if (s.title) {
+          aoa.push([s.title]);
+          aoa.push([]);
+        }
+        if (s.meta) s.meta.forEach((m) => aoa.push([m]));
+        if (s.meta) aoa.push([]);
+        aoa.push(s.header);
+        (s.rows || []).forEach((r) => aoa.push(r));
+        if (s.totals) {
+          aoa.push([]);
+          aoa.push(s.totals);
+        }
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws["!cols"] = s.header.map((h, i) => ({ wch: Math.max(12, String(h).length + 4) }));
+        XLSX.utils.book_append_sheet(wb, ws, (s.name || "Sheet1").slice(0, 30));
+      }
+      return XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+    }
+    function parse(buffer) {
+      const wb = XLSX.read(buffer, { type: "buffer" });
+      const out = {};
+      for (const name of wb.SheetNames) {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: "" });
+        out[name] = rows;
+      }
+      return out;
+    }
+    function firstSheetRows(buffer) {
+      const wb = XLSX.read(buffer, { type: "buffer" });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      return XLSX.utils.sheet_to_json(ws, { defval: "", raw: false });
+    }
+    module2.exports = { build, parse, firstSheetRows, XLSX };
+  }
+});
+
+// server.js
+var express = require("express");
+var path = require("path");
+var crypto = require("crypto");
+var fs = require("fs");
+var dbm = require_db();
+var st = require_stock();
+var biz = require_biz();
+var rep = require_reports();
+var excel = require_excel();
+var app = express();
+var PORT = process.env.PORT || 3e3;
+var HOST = process.env.HOST || "0.0.0.0";
+app.use(express.json({ limit: "60mb" }));
+app.use(express.static(__dirname));
+var sessions = /* @__PURE__ */ new Map();
+function parseCookies(req) {
+  const h = req.headers.cookie || "";
+  const out = {};
+  h.split(";").forEach((p) => {
+    const i = p.indexOf("=");
+    if (i > 0) out[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim());
+  });
+  return out;
+}
+function currentUser(req) {
+  const sid = parseCookies(req).sid;
+  if (!sid) return null;
+  return sessions.get(sid) || null;
+}
+function auth(req, res, next) {
+  if (!currentUser(req)) return res.status(401).json({ error: "\u064A\u062C\u0628 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644" });
+  next();
+}
+var d = () => dbm.load();
+var wrap = (fn) => (req, res) => {
+  try {
+    fn(req, res);
+  } catch (e) {
+    res.status(400).json({ error: e.message || String(e) });
+  }
+};
+app.post("/api/setup", async (req, res) => {
+  try {
+    const doc = d();
+    if (doc.settings.setupDone) throw new Error("\u062A\u0645 \u0625\u0639\u062F\u0627\u062F \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0628\u0627\u0644\u0641\u0639\u0644");
+    const { companyName, password } = req.body || {};
+    if (!password || String(password).length < 4) throw new Error("\u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u064A\u062C\u0628 \u0623\u0646 \u062A\u0643\u0648\u0646 \u0664 \u0623\u062D\u0631\u0641 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
+    doc.settings.companyName = companyName || "";
+    doc.settings.setupDone = true;
+    const h = dbm.hashPassword(password);
+    doc.auth = h;
+    await dbm.flush();
+    const sid = crypto.randomBytes(16).toString("hex");
+    sessions.set(sid, { ts: Date.now() });
+    res.setHeader("Set-Cookie", `sid=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message || String(e) });
+  }
+});
+app.post("/api/login", wrap((req, res) => {
+  const doc = d();
+  if (!doc.settings.setupDone) return res.status(400).json({ error: "\u0644\u0645 \u064A\u062A\u0645 \u0625\u0639\u062F\u0627\u062F \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0628\u0639\u062F", needSetup: true });
+  if (!dbm.checkPassword((req.body || {}).password)) return res.status(401).json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D\u0629" });
+  const sid = crypto.randomBytes(16).toString("hex");
+  sessions.set(sid, { ts: Date.now() });
+  res.setHeader("Set-Cookie", `sid=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
+  res.json({ ok: true });
+}));
+app.post("/api/logout", (req, res) => {
+  const sid = parseCookies(req).sid;
+  if (sid) sessions.delete(sid);
+  res.setHeader("Set-Cookie", "sid=; Path=/; Max-Age=0");
+  res.json({ ok: true });
+});
+app.get("/api/me", (req, res) => {
+  const doc = d();
+  res.json({ loggedIn: !!currentUser(req), setupDone: !!doc.settings.setupDone, companyName: doc.settings.companyName });
+});
+app.get("/api/bootstrap", auth, (req, res) => {
+  const doc = d();
+  res.json({
+    settings: { ...doc.settings, hasPassword: !!doc.auth.hash },
+    items: doc.items,
+    suppliers: doc.suppliers,
+    customers: doc.customers,
+    reportList: rep.REPORT_LIST,
+    counts: {
+      purchases: doc.purchases.length,
+      sales: doc.sales.length,
+      production: doc.production.length,
+      movements: doc.movements.length,
+      expenses: doc.expenses.length,
+      payments: doc.payments.length
+    }
+  });
+});
+app.post("/api/items", auth, wrap((req, res) => {
+  const doc = d();
+  const b = req.body || {};
+  if (!b.name || !String(b.name).trim()) throw new Error("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0635\u0646\u0641");
+  const kind = b.kind === "finished" ? "finished" : "raw";
+  const item = {
+    id: dbm.newId(),
+    code: b.code || "",
+    name: String(b.name).trim(),
+    kind,
+    unit: b.unit || (kind === "finished" ? "\u0643\u0631\u062A\u0648\u0646\u0629" : "\u0643\u062C\u0645"),
+    minQty: Number(b.minQty) || 0,
+    salePrice: kind === "finished" ? Number(b.salePrice) || 0 : 0,
+    qty: 0,
+    avgCost: 0,
+    stockValue: 0,
+    batches: [],
+    notes: b.notes || "",
+    active: true,
+    createdAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  doc.items.push(item);
+  if (Number(b.openingQty) > 0) {
+    const cost = Number(b.openingCost) || 0;
+    st.addBatch(item, { qty: Number(b.openingQty), unitPrice: cost, date: (/* @__PURE__ */ new Date()).toISOString(), refType: "opening", refId: item.id, note: "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A" });
+    st.movement({ itemId: item.id, kind: "adjust", qty: Number(b.openingQty), unitCost: cost, refType: "opening", refId: item.id, note: "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A" });
+  }
+  dbm.audit("item.create", item.name);
+  dbm.save();
+  res.json(item);
+}));
+app.put("/api/items/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const item = doc.items.find((i) => i.id === req.params.id);
+  if (!item) throw new Error("\u0627\u0644\u0635\u0646\u0641 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  const b = req.body || {};
+  if (b.name !== void 0) item.name = String(b.name).trim();
+  if (b.code !== void 0) item.code = b.code;
+  if (b.unit !== void 0) item.unit = b.unit;
+  if (b.minQty !== void 0) item.minQty = Number(b.minQty) || 0;
+  if (b.salePrice !== void 0 && item.kind === "finished") item.salePrice = Number(b.salePrice) || 0;
+  if (b.notes !== void 0) item.notes = b.notes;
+  if (b.active !== void 0) item.active = !!b.active;
+  dbm.audit("item.update", item.name);
+  dbm.save();
+  res.json(item);
+}));
+app.delete("/api/items/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const item = doc.items.find((i) => i.id === req.params.id);
+  if (!item) throw new Error("\u0627\u0644\u0635\u0646\u0641 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  const used = doc.movements.some((m) => m.itemId === item.id && m.refType !== "opening");
+  if (used) throw new Error("\u0644\u0627 \u064A\u0645\u0643\u0646 \u062D\u0630\u0641 \u0635\u0646\u0641 \u0644\u0647 \u062D\u0631\u0643\u0627\u062A. \u0623\u0648\u0642\u0641\u0647 \u0628\u062F\u0644\u0627\u064B \u0645\u0646 \u062D\u0630\u0641\u0647.");
+  doc.items = doc.items.filter((i) => i.id !== item.id);
+  dbm.audit("item.delete", item.name);
+  dbm.save();
+  res.json({ ok: true });
+}));
+function partyRoutes(kind) {
+  const coll = kind === "supplier" ? "suppliers" : "customers";
+  app.post(`/api/${coll}`, auth, wrap((req, res) => {
+    const doc = d();
+    const b = req.body || {};
+    if (!b.name || !String(b.name).trim()) throw new Error("\u0627\u0643\u062A\u0628 \u0627\u0644\u0627\u0633\u0645");
+    const p = {
+      id: dbm.newId(),
+      name: String(b.name).trim(),
+      phone: b.phone || "",
+      address: b.address || "",
+      notes: b.notes || "",
+      opening: Number(b.opening) || 0,
+      active: true,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    doc[coll].push(p);
+    dbm.audit(coll + ".create", p.name);
+    dbm.save();
+    res.json(p);
+  }));
+  app.put(`/api/${coll}/:id`, auth, wrap((req, res) => {
+    const doc = d();
+    const p = doc[coll].find((x) => x.id === req.params.id);
+    if (!p) throw new Error("\u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+    for (const k of ["name", "phone", "address", "notes"]) if (req.body[k] !== void 0) p[k] = req.body[k];
+    if (req.body.opening !== void 0) p.opening = Number(req.body.opening) || 0;
+    dbm.save();
+    res.json(p);
+  }));
+  app.delete(`/api/${coll}/:id`, auth, wrap((req, res) => {
+    const doc = d();
+    const p = doc[coll].find((x) => x.id === req.params.id);
+    if (!p) throw new Error("\u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+    const used = kind === "supplier" ? doc.purchases.some((x) => x.supplierId === p.id) : doc.sales.some((x) => x.customerId === p.id);
+    if (used) throw new Error("\u0644\u0627 \u064A\u0645\u0643\u0646 \u062D\u0630\u0641 \u0637\u0631\u0641 \u0644\u0647 \u062A\u0639\u0627\u0645\u0644\u0627\u062A");
+    doc[coll] = doc[coll].filter((x) => x.id !== p.id);
+    dbm.save();
+    res.json({ ok: true });
+  }));
+}
+partyRoutes("supplier");
+partyRoutes("customer");
+app.get("/api/purchases", auth, (req, res) => {
+  res.json(d().purchases);
+});
+app.get("/api/purchases/:id", auth, wrap((req, res) => {
+  const p = d().purchases.find((x) => x.id === req.params.id);
+  if (!p) throw new Error("\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
+  res.json(p);
+}));
+app.post("/api/purchases", auth, wrap((req, res) => {
+  res.json(biz.savePurchase(req.body || {}));
+}));
+app.delete("/api/purchases/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const p = doc.purchases.find((x) => x.id === req.params.id);
+  if (!p) throw new Error("\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
+  for (const l of p.lines) {
+    const item = doc.items.find((i) => i.id === l.itemId);
+    if (!item) continue;
+    const b = (item.batches || []).find((b2) => b2.refId === p.id && b2.refType === "purchase");
+    if (b && Math.abs(Number(b.remaining) - Number(b.qty)) > 1e-4) {
+      throw new Error(`\u0644\u0627 \u064A\u0645\u0643\u0646 \u062D\u0630\u0641 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629: \u062E\u0627\u0645\u0627\u062A \xAB${item.name}\xBB \u0627\u0633\u062A\u064F\u062E\u062F\u0645\u062A \u0628\u0627\u0644\u0641\u0639\u0644. \u0633\u062C\u0651\u0644 \u062A\u0633\u0648\u064A\u0629 \u0628\u062F\u0644\u0627\u064B \u0645\u0646 \u0627\u0644\u062D\u0630\u0641.`);
+    }
+  }
+  for (const l of p.lines) {
+    const item = doc.items.find((i) => i.id === l.itemId);
+    if (!item) continue;
+    item.batches = (item.batches || []).filter((b) => !(b.refId === p.id && b.refType === "purchase"));
+    st.recalc(item);
+  }
+  doc.movements = doc.movements.filter((m) => !(m.refId === p.id && m.refType === "purchase"));
+  doc.treasury = doc.treasury.filter((t) => !(t.refId === p.id && t.refType === "purchase"));
+  doc.purchases = doc.purchases.filter((x) => x.id !== p.id);
+  dbm.audit("purchase.delete", p.no);
+  dbm.save();
+  res.json({ ok: true });
+}));
+app.get("/api/recipes", auth, (req, res) => {
+  const list = d().recipes;
+  res.json(req.query.productId ? list.filter((r) => r.productId === req.query.productId) : list);
+});
+app.post("/api/recipes", auth, wrap((req, res) => {
+  res.json(biz.saveRecipe(req.body || {}));
+}));
+app.post("/api/production/preview", auth, wrap((req, res) => {
+  res.json(biz.computeProduction(req.body || {}));
+}));
+app.get("/api/production", auth, (req, res) => res.json(d().production));
+app.get("/api/production/:id", auth, wrap((req, res) => {
+  const p = d().production.find((x) => x.id === req.params.id);
+  if (!p) throw new Error("\u0623\u0645\u0631 \u0627\u0644\u0625\u0646\u062A\u0627\u062C \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  res.json(p);
+}));
+app.post("/api/production", auth, wrap((req, res) => {
+  res.json(biz.createProduction(req.body || {}));
+}));
+app.get("/api/sales", auth, (req, res) => res.json(d().sales));
+app.post("/api/sales", auth, wrap((req, res) => res.json(biz.createSale(req.body || {}))));
+app.get("/api/sales/:id", auth, wrap((req, res) => {
+  const s = d().sales.find((x) => x.id === req.params.id);
+  if (!s) throw new Error("\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
+  res.json(s);
+}));
+app.post("/api/sales/returns", auth, wrap((req, res) => res.json(biz.createSaleReturn(req.body || {}))));
+app.get("/api/sales/returns", auth, (req, res) => res.json(d().saleReturns));
+app.get("/api/payments", auth, (req, res) => res.json(d().payments));
+app.post("/api/payments", auth, wrap((req, res) => res.json(biz.createPayment(req.body || {}))));
+app.get("/api/expenses", auth, (req, res) => res.json(d().expenses));
+app.post("/api/expenses", auth, wrap((req, res) => res.json(biz.createExpense(req.body || {}))));
+app.get("/api/treasury", auth, (req, res) => res.json({ balance: biz.treasuryBalance(), list: d().treasury }));
+app.post("/api/stock/adjust", auth, wrap((req, res) => res.json(biz.adjustStock(req.body || {}))));
+app.get("/api/adjustments", auth, (req, res) => res.json(d().adjustments));
+app.get("/api/movements", auth, (req, res) => {
+  const { itemId, from, to } = req.query;
+  let list = d().movements;
+  if (itemId) list = list.filter((m) => m.itemId === itemId);
+  if (from) list = list.filter((m) => (m.date || "").slice(0, 10) >= from);
+  if (to) list = list.filter((m) => (m.date || "").slice(0, 10) <= to);
+  res.json(list.slice(0, 3e3));
+});
+app.get("/api/statements/customer/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const c = doc.customers.find((x) => x.id === req.params.id);
+  if (!c) throw new Error("\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  const rows = [];
+  if (Number(c.opening)) rows.push({ date: "", type: "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A", ref: "", debit: Number(c.opening), credit: 0 });
+  for (const s of doc.sales.filter((x) => x.customerId === c.id)) {
+    rows.push({ date: s.date, type: "\u0641\u0627\u062A\u0648\u0631\u0629 \u0628\u064A\u0639", ref: s.no, debit: s.total, credit: s.paid });
+  }
+  for (const r of doc.saleReturns.filter((x) => x.customerId === c.id)) {
+    rows.push({ date: r.date, type: "\u0645\u0631\u062A\u062C\u0639", ref: r.no, debit: 0, credit: r.total });
+  }
+  for (const p of doc.payments.filter((x) => x.type === "customer" && x.partyId === c.id)) {
+    rows.push({ date: p.date, type: "\u062A\u062D\u0635\u064A\u0644", ref: p.no, debit: 0, credit: p.amount });
+  }
+  rows.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  let bal = 0;
+  for (const r of rows) {
+    bal = Math.round((bal + r.debit - r.credit) * 100) / 100;
+    r.balance = bal;
+  }
+  res.json({ party: c, rows, balance: bal });
+}));
+app.get("/api/statements/supplier/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const s = doc.suppliers.find((x) => x.id === req.params.id);
+  if (!s) throw new Error("\u0627\u0644\u0645\u0648\u0631\u062F \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  const rows = [];
+  if (Number(s.opening)) rows.push({ date: "", type: "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A", ref: "", debit: 0, credit: Number(s.opening) });
+  for (const p of doc.purchases.filter((x) => x.supplierId === s.id)) {
+    rows.push({ date: p.date, type: "\u0641\u0627\u062A\u0648\u0631\u0629 \u0634\u0631\u0627\u0621", ref: p.no, debit: p.paid, credit: p.total });
+  }
+  for (const p of doc.payments.filter((x) => x.type === "supplier" && x.partyId === s.id)) {
+    rows.push({ date: p.date, type: "\u0633\u062F\u0627\u062F", ref: p.no, debit: p.amount, credit: 0 });
+  }
+  rows.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  let bal = 0;
+  for (const r of rows) {
+    bal = Math.round((bal + r.credit - r.debit) * 100) / 100;
+    r.balance = bal;
+  }
+  res.json({ party: s, rows, balance: bal });
+}));
+app.get("/api/dashboard", auth, (req, res) => {
+  res.json(rep.dashboard(req.query.from, req.query.to));
+});
+app.get("/api/reports/:key", auth, wrap((req, res) => {
+  res.json(rep.run(req.params.key, { from: req.query.from, to: req.query.to, itemId: req.query.itemId }));
+}));
+app.get("/api/export/:key", auth, wrap((req, res) => {
+  const data = rep.run(req.params.key, { from: req.query.from, to: req.query.to, itemId: req.query.itemId });
+  const buf = excel.build([{ name: data.title.slice(0, 28), title: data.title, meta: ["\u0645\u0646 " + (req.query.from || "-") + " \u0625\u0644\u0649 " + (req.query.to || "-")], header: data.head, rows: data.rows, totals: data.totals }]);
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", `attachment; filename="report-${req.params.key}.xlsx"`);
+  res.send(buf);
+}));
+app.post("/api/settings", auth, wrap((req, res) => {
+  const doc = d();
+  const b = req.body || {};
+  for (const k of ["companyName", "companyPhone", "companyAddress", "currency", "invoiceNote", "backupDir"]) {
+    if (b[k] !== void 0) doc.settings[k] = b[k];
+  }
+  if (b.costingMethod) doc.settings.costingMethod = b.costingMethod === "fifo" ? "fifo" : "wavg";
+  if (b.allowNegativeStock !== void 0) doc.settings.allowNegativeStock = !!b.allowNegativeStock;
+  if (b.lowStockDefault !== void 0) doc.settings.lowStockDefault = Number(b.lowStockDefault) || 0;
+  if (b.backupKeep !== void 0) doc.settings.backupKeep = Number(b.backupKeep) || 40;
+  dbm.audit("settings.update", "");
+  dbm.save();
+  res.json(doc.settings);
+}));
+app.post("/api/password", auth, async (req, res) => {
+  try {
+    const doc = d();
+    const { oldPassword, newPassword } = req.body || {};
+    if (!dbm.checkPassword(oldPassword)) throw new Error("\u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u0627\u0644\u062D\u0627\u0644\u064A\u0629 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D\u0629");
+    if (!newPassword || String(newPassword).length < 4) throw new Error("\u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u0627\u0644\u062C\u062F\u064A\u062F\u0629 \u0642\u0635\u064A\u0631\u0629");
+    doc.auth = dbm.hashPassword(newPassword);
+    await dbm.flush();
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message || String(e) });
+  }
+});
+app.get("/api/backups", auth, async (req, res) => {
+  try {
+    res.json(await dbm.listBackups());
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+app.post("/api/backup", auth, async (req, res) => {
+  try {
+    const made = await dbm.backup("manual");
+    res.json({ made, lastBackupAt: d().settings.lastBackupAt });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+app.post("/api/restore", auth, async (req, res) => {
+  try {
+    const { id, content } = req.body || {};
+    await dbm.restoreFrom({ id, content });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+app.get("/api/export/db", auth, async (req, res) => {
+  await dbm.flush();
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="erp-backup-${stamp}.json"`);
+  res.send(JSON.stringify(d(), null, 1));
+});
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true, storage: dbm.isDb() ? "postgres" : "file", items: d().items.length, at: (/* @__PURE__ */ new Date()).toISOString() });
+});
+app.get("/api/audit", auth, (req, res) => res.json(d().audit.slice(0, 300)));
+async function main() {
+  await dbm.init();
+  setInterval(() => {
+    dbm.backup("auto").catch(() => {
+    });
+  }, 6 * 60 * 60 * 1e3);
+  process.on("SIGINT", async () => {
+    try {
+      await dbm.flush();
+    } catch (e) {
+    }
+    process.exit(0);
+  });
+  process.on("SIGTERM", async () => {
+    try {
+      await dbm.flush();
+    } catch (e) {
+    }
+    process.exit(0);
+  });
+  app.listen(PORT, HOST, () => {
+    console.log("\u0646\u0638\u0627\u0645 \u0625\u062F\u0627\u0631\u0629 \u0627\u0644\u0645\u0634\u0631\u0648\u0639 \u064A\u0639\u0645\u0644 \u0639\u0644\u0649 http://" + HOST + ":" + PORT);
+  });
+}
+main().catch((e) => {
+  console.error("failed to start", e);
+  process.exit(1);
+});
