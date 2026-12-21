@@ -791,12 +791,15 @@ var require_biz = __commonJS({
         const qty = Number(l.qty);
         const price = r2(l.unitPrice);
         const disc = r2(l.discount || 0);
-        const res = st2.consume(item, qty);
+        const perCarton = Number(item.unitsPerCarton) || 0;
+        const isUnit = l.saleUnit === "unit" && perCarton > 0;
+        const stockQty = isUnit ? r3(qty / perCarton) : qty;
+        const res = st2.consume(item, stockQty);
         st2.movement({
           date: sale.date,
           itemId: item.id,
           kind: "sale",
-          qty: -qty,
+          qty: -stockQty,
           unitCost: res.unitCost,
           refType: "sale",
           refId: sale.id,
@@ -809,12 +812,15 @@ var require_biz = __commonJS({
         sale.lines.push({
           itemId: item.id,
           itemName: item.name,
-          unit: item.unit,
+          unit: isUnit ? "\u0639\u0628\u0648\u0629" : item.unit,
           qty: r3(qty),
+          saleUnit: isUnit ? "unit" : "carton",
+          stockQty: r3(stockQty),
           unitPrice: price,
           discount: disc,
           lineTotal,
           unitCost: res.unitCost,
+          unitCostEach: perCarton > 0 ? r2(res.unitCost / perCarton) : res.unitCost,
           cost: res.cost
         });
       }
@@ -863,7 +869,9 @@ var require_biz = __commonJS({
       };
       for (const l of lines) {
         const item = st2.findItem(l.itemId);
-        const qty = Number(l.qty);
+        const perCarton = Number(item.unitsPerCarton) || 0;
+        const isUnit = l.saleUnit === "unit" && perCarton > 0;
+        const qty = isUnit ? Number((Number(l.qty) / perCarton).toFixed(3)) : Number(l.qty);
         const cost = r2(item.avgCost || 0);
         st2.addBatch(item, { qty, unitPrice: cost, date: ret.date, refType: "sale_return", refId: ret.id, note: "\u0645\u0631\u062A\u062C\u0639 " + sale.no });
         st2.movement({
@@ -1066,8 +1074,9 @@ var require_biz = __commonJS({
       for (const l of sale.lines) {
         const item = st2.findItem(l.itemId);
         if (!item) continue;
+        const backQty = Number(l.stockQty || l.qty);
         st2.addBatch(item, {
-          qty: l.qty,
+          qty: backQty,
           unitPrice: l.unitCost || 0,
           date: (/* @__PURE__ */ new Date()).toISOString(),
           refType: "sale_edit",
@@ -1078,7 +1087,7 @@ var require_biz = __commonJS({
           date: (/* @__PURE__ */ new Date()).toISOString(),
           itemId: item.id,
           kind: "sale_edit_back",
-          qty: l.qty,
+          qty: backQty,
           unitCost: l.unitCost || 0,
           refType: "sale",
           refId: sale.id,
@@ -1113,12 +1122,15 @@ var require_biz = __commonJS({
         const qty = Number(l.qty);
         const price = r2(l.unitPrice);
         const disc = r2(l.discount || 0);
-        const res = st2.consume(item, qty);
+        const perCarton = Number(item.unitsPerCarton) || 0;
+        const isUnit = l.saleUnit === "unit" && perCarton > 0;
+        const stockQty = isUnit ? r3(qty / perCarton) : qty;
+        const res = st2.consume(item, stockQty);
         st2.movement({
           date: sale.date,
           itemId: item.id,
           kind: "sale",
-          qty: -qty,
+          qty: -stockQty,
           unitCost: res.unitCost,
           refType: "sale",
           refId: sale.id,
@@ -1131,12 +1143,15 @@ var require_biz = __commonJS({
         sale.lines.push({
           itemId: item.id,
           itemName: item.name,
-          unit: item.unit,
+          unit: isUnit ? "\u0639\u0628\u0648\u0629" : item.unit,
           qty: r3(qty),
+          saleUnit: isUnit ? "unit" : "carton",
+          stockQty: r3(stockQty),
           unitPrice: price,
           discount: disc,
           lineTotal,
           unitCost: res.unitCost,
+          unitCostEach: perCarton > 0 ? r2(res.unitCost / perCarton) : res.unitCost,
           cost: res.cost
         });
       }
@@ -1732,6 +1747,7 @@ app.post("/api/items", auth, wrap((req, res) => {
     kind,
     unit: b.unit || (kind === "finished" ? "\u0643\u0631\u062A\u0648\u0646\u0629" : "\u0643\u062C\u0645"),
     minQty: Number(b.minQty) || 0,
+    unitsPerCarton: Number(b.unitsPerCarton) || 0,
     salePrice: kind === "finished" ? Number(b.salePrice) || 0 : 0,
     qty: 0,
     avgCost: 0,
@@ -1761,6 +1777,7 @@ app.put("/api/items/:id", auth, wrap((req, res) => {
   if (b.unit !== void 0) item.unit = b.unit;
   if (b.minQty !== void 0) item.minQty = Number(b.minQty) || 0;
   if (b.salePrice !== void 0 && item.kind === "finished") item.salePrice = Number(b.salePrice) || 0;
+  if (b.unitsPerCarton !== void 0) item.unitsPerCarton = Number(b.unitsPerCarton) || 0;
   if (b.notes !== void 0) item.notes = b.notes;
   if (b.active !== void 0) item.active = !!b.active;
   dbm.audit("item.update", item.name);
@@ -1912,9 +1929,9 @@ app.get("/api/movements", auth, (req, res) => {
   if (to) list = list.filter((m) => (m.date || "").slice(0, 10) <= to);
   res.json(list.slice(0, 3e3));
 });
-app.get("/api/statements/customer/:id", auth, wrap((req, res) => {
+function customerStatement(id) {
   const doc = d();
-  const c = doc.customers.find((x) => x.id === req.params.id);
+  const c = doc.customers.find((x) => x.id === id);
   if (!c) throw new Error("\u0627\u0644\u0639\u0645\u064A\u0644 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
   const rows = [];
   if (Number(c.opening)) rows.push({ date: "", type: "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A", ref: "", debit: Number(c.opening), credit: 0 });
@@ -1924,8 +1941,8 @@ app.get("/api/statements/customer/:id", auth, wrap((req, res) => {
   for (const r of doc.saleReturns.filter((x) => x.customerId === c.id)) {
     rows.push({ date: r.date, type: "\u0645\u0631\u062A\u062C\u0639", ref: r.no, debit: 0, credit: r.total });
   }
-  for (const p of doc.payments.filter((x) => x.type === "customer" && x.partyId === c.id)) {
-    rows.push({ date: p.date, type: "\u062A\u062D\u0635\u064A\u0644", ref: p.no, debit: 0, credit: p.amount });
+  for (const pay of doc.payments.filter((x) => x.type === "customer" && x.partyId === c.id)) {
+    rows.push({ date: pay.date, type: "\u062A\u062D\u0635\u064A\u0644", ref: pay.no, debit: 0, credit: pay.amount });
   }
   rows.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   let bal = 0;
@@ -1933,19 +1950,23 @@ app.get("/api/statements/customer/:id", auth, wrap((req, res) => {
     bal = Math.round((bal + r.debit - r.credit) * 100) / 100;
     r.balance = bal;
   }
-  res.json({ party: c, rows, balance: bal });
-}));
-app.get("/api/statements/supplier/:id", auth, wrap((req, res) => {
+  const lastPayment = doc.payments.filter((x) => x.type === "customer" && x.partyId === c.id).map((x) => x.date).sort().pop() || null;
+  return { party: c, rows, balance: bal, lastPayment };
+}
+function supplierStatement(id) {
   const doc = d();
-  const s = doc.suppliers.find((x) => x.id === req.params.id);
-  if (!s) throw new Error("\u0627\u0644\u0645\u0648\u0631\u062F \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  const sup = doc.suppliers.find((x) => x.id === id);
+  if (!sup) throw new Error("\u0627\u0644\u0645\u0648\u0631\u062F \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
   const rows = [];
-  if (Number(s.opening)) rows.push({ date: "", type: "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A", ref: "", debit: 0, credit: Number(s.opening) });
-  for (const p of doc.purchases.filter((x) => x.supplierId === s.id)) {
-    rows.push({ date: p.date, type: "\u0641\u0627\u062A\u0648\u0631\u0629 \u0634\u0631\u0627\u0621", ref: p.no, debit: p.paid, credit: p.total });
+  if (Number(sup.opening)) rows.push({ date: "", type: "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A", ref: "", debit: 0, credit: Number(sup.opening) });
+  for (const pu of doc.purchases.filter((x) => x.supplierId === sup.id)) {
+    rows.push({ date: pu.date, type: "\u0641\u0627\u062A\u0648\u0631\u0629 \u0634\u0631\u0627\u0621", ref: pu.no, debit: pu.paid, credit: pu.total });
   }
-  for (const p of doc.payments.filter((x) => x.type === "supplier" && x.partyId === s.id)) {
-    rows.push({ date: p.date, type: "\u0633\u062F\u0627\u062F", ref: p.no, debit: p.amount, credit: 0 });
+  for (const r of (doc.purchaseReturns || []).filter((x) => x.supplierId === sup.id)) {
+    rows.push({ date: r.date, type: "\u0645\u0631\u062A\u062C\u0639 \u0645\u0634\u062A\u0631\u064A\u0627\u062A", ref: r.no, debit: r.total, credit: 0 });
+  }
+  for (const pay of doc.payments.filter((x) => x.type === "supplier" && x.partyId === sup.id)) {
+    rows.push({ date: pay.date, type: "\u0633\u062F\u0627\u062F", ref: pay.no, debit: pay.amount, credit: 0 });
   }
   rows.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
   let bal = 0;
@@ -1953,7 +1974,29 @@ app.get("/api/statements/supplier/:id", auth, wrap((req, res) => {
     bal = Math.round((bal + r.credit - r.debit) * 100) / 100;
     r.balance = bal;
   }
-  res.json({ party: s, rows, balance: bal });
+  const lastPayment = doc.payments.filter((x) => x.type === "supplier" && x.partyId === sup.id).map((x) => x.date).sort().pop() || null;
+  return { party: sup, rows, balance: bal, lastPayment };
+}
+app.get("/api/export/statement/:type/:id", auth, wrap((req, res) => {
+  const st2 = req.params.type === "supplier" ? supplierStatement(req.params.id) : customerStatement(req.params.id);
+  const rows = st2.rows.map((r) => [r.date ? String(r.date).slice(0, 10) : "", r.type, r.ref, r.debit, r.credit, r.balance]);
+  const buf = excel.build([{
+    name: "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628",
+    title: "\u0643\u0634\u0641 \u062D\u0633\u0627\u0628 " + (req.params.type === "supplier" ? "\u0645\u0648\u0631\u062F: " : "\u0639\u0645\u064A\u0644: ") + st2.party.name,
+    meta: ["\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0637\u0628\u0627\u0639\u0629 " + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)],
+    header: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0628\u064A\u0627\u0646", "\u0627\u0644\u0645\u0633\u062A\u0646\u062F", "\u0645\u062F\u064A\u0646", "\u062F\u0627\u0626\u0646", "\u0627\u0644\u0631\u0635\u064A\u062F"],
+    rows,
+    totals: ["", "", "\u0627\u0644\u0631\u0635\u064A\u062F", "", "", st2.balance]
+  }]);
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", `attachment; filename="statement-${encodeURIComponent(st2.party.name)}.xlsx"`);
+  res.send(buf);
+}));
+app.get("/api/statements/customer/:id", auth, wrap((req, res) => {
+  res.json(customerStatement(req.params.id));
+}));
+app.get("/api/statements/supplier/:id", auth, wrap((req, res) => {
+  res.json(supplierStatement(req.params.id));
 }));
 app.get("/api/dashboard", auth, (req, res) => {
   res.json(rep.dashboard(req.query.from, req.query.to));
