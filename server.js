@@ -43,7 +43,7 @@ var require_db = __commonJS({
           backupKeep: 40,
           lastBackupAt: null,
           setupDone: false,
-          prefixes: { purchase: "PUR", sale: "SAL", production: "PRD", receipt: "RCV", payment: "PAY", expense: "EXP", adjust: "ADJ", return: "RET", payroll: "WGS" }
+          prefixes: { purchase: "PUR", sale: "SAL", production: "PRD", receipt: "RCV", payment: "PAY", expense: "EXP", adjust: "ADJ", return: "RET", payroll: "WGS", pret: "PRT" }
         },
         auth: { salt: null, hash: null },
         counters: {},
@@ -51,6 +51,7 @@ var require_db = __commonJS({
         suppliers: [],
         customers: [],
         purchases: [],
+        purchaseReturns: [],
         sales: [],
         saleReturns: [],
         payments: [],
@@ -449,7 +450,8 @@ var require_biz = __commonJS({
       const bought = d2.purchases.filter((p) => p.supplierId === id).reduce((a, p) => a + p.total, 0);
       const paidOnInvoice = d2.purchases.filter((p) => p.supplierId === id).reduce((a, p) => a + (Number(p.paid) || 0), 0);
       const paid = d2.payments.filter((p) => p.type === "supplier" && p.partyId === id).reduce((a, p) => a + p.amount, 0);
-      return r2((Number(s.opening) || 0) + bought - paidOnInvoice - paid);
+      const returned = (d2.purchaseReturns || []).filter((r) => r.supplierId === id).reduce((a, r) => a + r.total, 0);
+      return r2((Number(s.opening) || 0) + bought - paidOnInvoice - paid - returned);
     }
     function savePurchase(input) {
       const d2 = doc();
@@ -560,6 +562,7 @@ var require_biz = __commonJS({
         productId: product.id,
         version,
         name: input.name || `${product.name} - \u0625\u0635\u062F\u0627\u0631 ${version}`,
+        baseWeight: r3(input.baseWeight || 0),
         components: components.map((c) => ({ itemId: c.itemId, qty: r3(c.qty) })),
         laborPerUnit: r2(input.laborPerUnit || 0),
         overheadPerUnit: r2(input.overheadPerUnit || 0),
@@ -581,12 +584,16 @@ var require_biz = __commonJS({
       if (qty <= 0) throw new Error("\u0623\u062F\u062E\u0644 \u0639\u062F\u062F \u0627\u0644\u0648\u062D\u062F\u0627\u062A \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0625\u0646\u062A\u0627\u062C\u0647");
       const rec = recipeFor(product.id, input.recipeId);
       if (!rec) throw new Error("\u0644\u0627 \u062A\u0648\u062C\u062F \u0648\u0635\u0641\u0629 \u0625\u0646\u062A\u0627\u062C \u0644\u0647\u0630\u0627 \u0627\u0644\u0645\u0646\u062A\u062C. \u0623\u0646\u0634\u0626 \u0648\u0635\u0641\u0629 \u0623\u0648\u0644\u0627\u064B.");
+      const baseWeight = Number(rec.baseWeight) || 0;
+      const packWeight = Number(input.packWeight) || 0;
+      const weightFactor = baseWeight > 0 && packWeight > 0 ? packWeight / baseWeight : 1;
       const rows = [];
       let materialCost = 0, shortage = false;
       for (const c of rec.components) {
         const item = d2.items.find((i) => i.id === c.itemId);
         if (!item) continue;
-        const need = r3(c.qty * qty);
+        const perUnit = r3(c.qty * weightFactor);
+        const need = r3(perUnit * qty);
         const p = st2.previewConsume(item, need);
         materialCost += p.cost;
         if (p.shortage > 0) shortage = true;
@@ -594,7 +601,7 @@ var require_biz = __commonJS({
           itemId: item.id,
           itemName: item.name,
           unit: item.unit,
-          qtyPerUnit: c.qty,
+          qtyPerUnit: perUnit,
           qty: need,
           available: item.qty,
           unitCost: p.unitCost,
@@ -618,6 +625,9 @@ var require_biz = __commonJS({
         productName: product.name,
         qty,
         recipe: rec,
+        baseWeight,
+        packWeight,
+        weightFactor: r3(weightFactor),
         rows,
         materialCost: r2(materialCost),
         labor,
@@ -654,6 +664,8 @@ var require_biz = __commonJS({
         recipeSnapshot: JSON.parse(JSON.stringify(calc.recipe)),
         plannedQty: qty,
         actualQty: r3(actualQty),
+        packWeight: calc.packWeight || 0,
+        weightFactor: calc.weightFactor || 1,
         components: [],
         materialCost: 0,
         laborCost: calc.labor,
@@ -768,6 +780,7 @@ var require_biz = __commonJS({
         profit: 0,
         paid: 0,
         method: input.method || "\u0646\u0642\u062F\u064A",
+        dueDate: input.dueDate ? new Date(input.dueDate).toISOString() : null,
         notes: input.notes || "",
         createdAt: (/* @__PURE__ */ new Date()).toISOString()
       };
@@ -896,6 +909,9 @@ var require_biz = __commonJS({
         refNo: input.refNo || "",
         notes: input.notes || ""
       };
+      const payDay = (p.date || "").slice(0, 10);
+      const dup = d2.payments.find((x) => x.type === type && x.partyId === party.id && Math.abs(x.amount - amount) < 5e-3 && (x.date || "").slice(0, 10) === payDay && (x.refNo || "") === (input.refNo || ""));
+      if (dup) throw new Error(`\u0647\u0630\u0647 \u0627\u0644\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0628\u0627\u0644\u0641\u0639\u0644 \u0628\u0631\u0642\u0645 ${dup.no} (\u0646\u0641\u0633 \u0627\u0644\u0637\u0631\u0641 \u0648\u0627\u0644\u0645\u0628\u0644\u063A \u0648\u0627\u0644\u062A\u0627\u0631\u064A\u062E). \u0644\u0648 \u0647\u064A \u062F\u0641\u0639\u0629 \u0645\u062E\u062A\u0644\u0641\u0629 \u0623\u0636\u0641 \u0631\u0642\u0645 \u0645\u0631\u062C\u0639 \u0645\u062E\u062A\u0644\u0641.`);
       d2.payments.unshift(p);
       treasury({
         date: p.date,
@@ -961,6 +977,232 @@ var require_biz = __commonJS({
       dbm2.save();
       return adj;
     }
+    function createPurchaseReturn(input) {
+      const d2 = doc();
+      const pur = d2.purchases.find((x) => x.id === input.purchaseId);
+      if (!pur) throw new Error("\u0627\u062E\u062A\u0631 \u0641\u0627\u062A\u0648\u0631\u0629 \u0627\u0644\u0634\u0631\u0627\u0621");
+      const lines = (input.lines || []).filter((l) => l.itemId && Number(l.qty) > 0);
+      if (!lines.length) throw new Error("\u062D\u062F\u062F \u0627\u0644\u0643\u0645\u064A\u0627\u062A \u0627\u0644\u0645\u0631\u062A\u062C\u0639\u0629");
+      const ret = {
+        id: dbm2.newId(),
+        no: dbm2.nextNumber("pret"),
+        date: input.date ? new Date(input.date).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+        purchaseId: pur.id,
+        purchaseNo: pur.no,
+        supplierId: pur.supplierId,
+        supplierName: pur.supplierName,
+        lines: [],
+        total: 0,
+        refund: r2(input.refund || 0),
+        notes: input.notes || ""
+      };
+      for (const l of lines) {
+        const item = st2.findItem(l.itemId);
+        if (!item) throw new Error("\u0635\u0646\u0641 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+        const qty = Number(l.qty);
+        const res = st2.consume(item, qty);
+        st2.movement({
+          date: ret.date,
+          itemId: item.id,
+          kind: "purchase_return",
+          qty: -qty,
+          unitCost: res.unitCost,
+          refType: "purchase_return",
+          refId: ret.id,
+          refNo: ret.no,
+          note: "\u0645\u0631\u062A\u062C\u0639 \u0645\u0634\u062A\u0631\u064A\u0627\u062A " + pur.no + " - " + pur.supplierName
+        });
+        const unitPrice = r2(l.unitPrice != null && l.unitPrice !== "" ? l.unitPrice : 0);
+        const lineTotal = r2(qty * unitPrice);
+        ret.lines.push({ itemId: item.id, itemName: item.name, unit: item.unit, qty: r3(qty), unitPrice, lineTotal, unitCost: res.unitCost });
+        ret.total = r2(ret.total + lineTotal);
+      }
+      d2.purchaseReturns.unshift(ret);
+      if (ret.refund > 0) {
+        treasury({
+          date: ret.date,
+          dir: "in",
+          amount: ret.refund,
+          reason: "\u0627\u0633\u062A\u0631\u062F\u0627\u062F \u0645\u0631\u062A\u062C\u0639 \u0645\u0634\u062A\u0631\u064A\u0627\u062A",
+          party: pur.supplierName,
+          refType: "purchase_return",
+          refId: ret.id,
+          refNo: ret.no
+        });
+      }
+      dbm2.audit("purchase.return", `${ret.no} - ${pur.no} - ${ret.total}`);
+      dbm2.save();
+      return ret;
+    }
+    function updatePurchase(id, input) {
+      const d2 = doc();
+      const pur = d2.purchases.find((x) => x.id === id);
+      if (!pur) throw new Error("\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
+      const before = { date: pur.date, dueDate: pur.dueDate, notes: pur.notes, method: pur.method };
+      if (input.date) pur.date = new Date(input.date).toISOString();
+      if ("dueDate" in input) pur.dueDate = input.dueDate ? new Date(input.dueDate).toISOString() : null;
+      if ("notes" in input) pur.notes = input.notes || "";
+      if (input.method) pur.method = input.method;
+      pur.editedAt = (/* @__PURE__ */ new Date()).toISOString();
+      pur.editCount = (pur.editCount || 0) + 1;
+      dbm2.audit("purchase.edit", `${pur.no}: ${JSON.stringify(before)} \u2192 ${JSON.stringify({ date: pur.date, dueDate: pur.dueDate, notes: pur.notes, method: pur.method })}`);
+      dbm2.save();
+      return pur;
+    }
+    function updateSale(input) {
+      const d2 = doc();
+      const sale = d2.sales.find((s) => s.id === input.id);
+      if (!sale) throw new Error("\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
+      const customer = customerById(input.customerId || sale.customerId);
+      if (!customer) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0639\u0645\u064A\u0644");
+      const lines = (input.lines || []).filter((l) => l.itemId && Number(l.qty) > 0);
+      if (!lines.length) throw new Error("\u0623\u0636\u0641 \u0635\u0646\u0641\u0627\u064B \u0648\u0627\u062D\u062F\u0627\u064B \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
+      const before = {
+        customer: sale.customerName,
+        total: sale.total,
+        paid: sale.paid,
+        lines: sale.lines.map((l) => `${l.itemName}\xD7${l.qty}`).join("\u060C ")
+      };
+      for (const l of sale.lines) {
+        const item = st2.findItem(l.itemId);
+        if (!item) continue;
+        st2.addBatch(item, {
+          qty: l.qty,
+          unitPrice: l.unitCost || 0,
+          date: (/* @__PURE__ */ new Date()).toISOString(),
+          refType: "sale_edit",
+          refId: sale.id,
+          note: "\u0625\u0631\u062C\u0627\u0639 \u0644\u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 " + sale.no
+        });
+        st2.movement({
+          date: (/* @__PURE__ */ new Date()).toISOString(),
+          itemId: item.id,
+          kind: "sale_edit_back",
+          qty: l.qty,
+          unitCost: l.unitCost || 0,
+          refType: "sale",
+          refId: sale.id,
+          refNo: sale.no,
+          note: "\u0625\u0631\u062C\u0627\u0639 \u0623\u0635\u0646\u0627\u0641 \u0644\u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 " + sale.no
+        });
+      }
+      if (sale.paid > 0) {
+        treasury({
+          date: (/* @__PURE__ */ new Date()).toISOString(),
+          dir: "out",
+          amount: sale.paid,
+          reason: "\u0639\u0643\u0633 \u062A\u062D\u0635\u064A\u0644 \u0644\u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629",
+          party: sale.customerName,
+          refType: "sale_edit",
+          refId: sale.id,
+          refNo: sale.no
+        });
+      }
+      sale.customerId = customer.id;
+      sale.customerName = customer.name;
+      if (input.date) sale.date = new Date(input.date).toISOString();
+      if (input.method) sale.method = input.method;
+      if ("notes" in input) sale.notes = input.notes || "";
+      sale.discount = r2(input.discount || 0);
+      sale.lines = [];
+      let gross = 0, cost = 0;
+      for (const l of lines) {
+        const item = st2.findItem(l.itemId);
+        if (item.kind !== "finished") throw new Error(`\xAB${item.name}\xBB \u0644\u064A\u0633 \u0645\u0646\u062A\u062C\u0627\u064B \u0646\u0647\u0627\u0626\u064A\u0627\u064B`);
+        const qty = Number(l.qty);
+        const price = r2(l.unitPrice);
+        const disc = r2(l.discount || 0);
+        const res = st2.consume(item, qty);
+        st2.movement({
+          date: sale.date,
+          itemId: item.id,
+          kind: "sale",
+          qty: -qty,
+          unitCost: res.unitCost,
+          refType: "sale",
+          refId: sale.id,
+          refNo: sale.no,
+          note: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0627\u062A\u0648\u0631\u0629 - \u0628\u064A\u0639 \u0644\u0644\u0639\u0645\u064A\u0644 " + customer.name
+        });
+        const lineTotal = r2(qty * price - disc);
+        gross += lineTotal;
+        cost += res.cost;
+        sale.lines.push({
+          itemId: item.id,
+          itemName: item.name,
+          unit: item.unit,
+          qty: r3(qty),
+          unitPrice: price,
+          discount: disc,
+          lineTotal,
+          unitCost: res.unitCost,
+          cost: res.cost
+        });
+      }
+      sale.total = r2(gross - sale.discount);
+      sale.costTotal = r2(cost);
+      sale.profit = r2(sale.total - sale.costTotal);
+      const paid = Math.min(r2(input.paid || 0), sale.total);
+      sale.paid = paid;
+      sale.remaining = r2(sale.total - paid);
+      if (paid > 0) {
+        treasury({
+          date: sale.date,
+          dir: "in",
+          amount: paid,
+          reason: "\u062A\u062D\u0635\u064A\u0644 \u0645\u0639 \u0641\u0627\u062A\u0648\u0631\u0629 \u0628\u064A\u0639 (\u0628\u0639\u062F \u062A\u0639\u062F\u064A\u0644)",
+          party: customer.name,
+          refType: "sale",
+          refId: sale.id,
+          refNo: sale.no
+        });
+      }
+      sale.editedAt = (/* @__PURE__ */ new Date()).toISOString();
+      sale.editCount = (sale.editCount || 0) + 1;
+      sale.editLog = sale.editLog || [];
+      sale.editLog.unshift({
+        at: sale.editedAt,
+        before: `${before.customer} - ${before.total} - \u0645\u062F\u0641\u0648\u0639 ${before.paid} - ${before.lines}`,
+        after: `${sale.customerName} - ${sale.total} - \u0645\u062F\u0641\u0648\u0639 ${sale.paid} - ${sale.lines.map((l) => `${l.itemName}\xD7${l.qty}`).join("\u060C ")}`
+      });
+      dbm2.audit("sale.edit", `${sale.no}: ${sale.editLog[0].before} \u2192 ${sale.editLog[0].after}`);
+      dbm2.save();
+      return sale;
+    }
+    function deletePayment(id) {
+      const d2 = doc();
+      const pay = d2.payments.find((x) => x.id === id);
+      if (!pay) throw new Error("\u0627\u0644\u062F\u0641\u0639\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
+      d2.payments = d2.payments.filter((x) => x.id !== id);
+      d2.treasury = d2.treasury.filter((t) => !(t.refType === "payment" && t.refId === pay.id));
+      dbm2.audit("payment.delete", `${pay.no} - ${pay.partyName} - ${pay.amount}`);
+      dbm2.save();
+      return { ok: true };
+    }
+    function alerts(todayStr) {
+      const d2 = doc();
+      const today = todayStr || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const day = (x) => (x || "").slice(0, 10);
+      const supplierDue = d2.purchases.filter((p) => p.dueDate && r2(p.total - p.paid) > 5e-3 && day(p.dueDate) <= today).map((p) => ({ id: p.id, no: p.no, party: p.supplierName, date: day(p.date), dueDate: day(p.dueDate), remaining: r2(p.total - p.paid), daysLate: Math.round((new Date(today) - new Date(day(p.dueDate))) / 864e5) })).sort((a, b) => b.daysLate - a.daysLate);
+      const customerDue = d2.sales.filter((s) => s.remaining > 5e-3 && (s.dueDate ? day(s.dueDate) <= today : (new Date(today) - new Date(day(s.date))) / 864e5 >= 30)).map((s) => {
+        const base = s.dueDate ? day(s.dueDate) : day(s.date);
+        return { id: s.id, no: s.no, party: s.customerName, date: day(s.date), dueDate: s.dueDate ? day(s.dueDate) : "\u0628\u062F\u0648\u0646 \u0627\u0633\u062A\u062D\u0642\u0627\u0642", remaining: r2(s.remaining), daysLate: Math.round((new Date(today) - new Date(base)) / 864e5) };
+      }).sort((a, b) => b.daysLate - a.daysLate);
+      const followups = (d2.followups || []).filter((f) => f.state !== "done" && f.dueDate && f.dueDate <= today).map((f) => ({ id: f.id, party: f.customerName, dueDate: f.dueDate, notes: f.notes || "", daysLate: Math.round((new Date(today) - new Date(f.dueDate)) / 864e5) }));
+      return {
+        today,
+        supplierDue,
+        customerDue,
+        followups,
+        counts: {
+          supplierDue: supplierDue.length,
+          customerDue: customerDue.length,
+          followups: followups.length,
+          supplierAmount: r2(supplierDue.reduce((a, x) => a + x.remaining, 0)),
+          customerAmount: r2(customerDue.reduce((a, x) => a + x.remaining, 0))
+        }
+      };
+    }
     module2.exports = {
       r2,
       treasury,
@@ -976,7 +1218,12 @@ var require_biz = __commonJS({
       createSaleReturn,
       createPayment,
       createExpense,
-      adjustStock
+      adjustStock,
+      createPurchaseReturn,
+      updatePurchase,
+      updateSale,
+      deletePayment,
+      alerts
     };
   }
 });
@@ -1584,6 +1831,13 @@ app.get("/api/purchases/:id", auth, wrap((req, res) => {
 app.post("/api/purchases", auth, wrap((req, res) => {
   res.json(biz.savePurchase(req.body || {}));
 }));
+app.get("/api/purchases/returns", auth, (req, res) => res.json(d().purchaseReturns || []));
+app.post("/api/purchases/returns", auth, wrap((req, res) => {
+  res.json(biz.createPurchaseReturn(req.body || {}));
+}));
+app.put("/api/purchases/:id", auth, wrap((req, res) => {
+  res.json(biz.updatePurchase(req.params.id, req.body || {}));
+}));
 app.delete("/api/purchases/:id", auth, wrap((req, res) => {
   const doc = d();
   const p = doc.purchases.find((x) => x.id === req.params.id);
@@ -1632,6 +1886,9 @@ app.get("/api/sales", auth, (req, res) => res.json(d().sales));
 app.post("/api/sales", auth, wrap((req, res) => res.json(biz.createSale(req.body || {}))));
 app.get("/api/sales/returns", auth, (req, res) => res.json(d().saleReturns));
 app.post("/api/sales/returns", auth, wrap((req, res) => res.json(biz.createSaleReturn(req.body || {}))));
+app.put("/api/sales/:id", auth, wrap((req, res) => {
+  res.json(biz.updateSale({ ...req.body || {}, id: req.params.id }));
+}));
 app.get("/api/sales/:id", auth, wrap((req, res) => {
   const s = d().sales.find((x) => x.id === req.params.id);
   if (!s) throw new Error("\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
@@ -1639,6 +1896,8 @@ app.get("/api/sales/:id", auth, wrap((req, res) => {
 }));
 app.get("/api/payments", auth, (req, res) => res.json(d().payments));
 app.post("/api/payments", auth, wrap((req, res) => res.json(biz.createPayment(req.body || {}))));
+app.delete("/api/payments/:id", auth, wrap((req, res) => res.json(biz.deletePayment(req.params.id))));
+app.get("/api/alerts", auth, wrap((req, res) => res.json(biz.alerts(req.query.today))));
 app.get("/api/expenses", auth, (req, res) => res.json(d().expenses));
 app.post("/api/expenses", auth, wrap((req, res) => res.json(biz.createExpense(req.body || {}))));
 app.get("/api/treasury", auth, (req, res) => res.json({ balance: biz.treasuryBalance(), list: d().treasury }));
