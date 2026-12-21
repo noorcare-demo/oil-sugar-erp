@@ -1159,108 +1159,82 @@ var require_reports = __commonJS({
       const salesTotal = r2(sales.reduce((a, s) => a + s.total, 0));
       const cogs = r2(sales.reduce((a, s) => a + s.costTotal, 0));
       const returns = r2(doc().saleReturns.filter((x) => inRange(x.date, from, to)).reduce((a, x) => a + x.total, 0));
-      const expenses = r2(expenseRows(from, to).reduce((a, e) => a + e.amount, 0));
-      const grossProfit = r2(salesTotal - returns - cogs);
+      const netSales = r2(salesTotal - returns);
+      const grossProfit = r2(netSales - cogs);
+      const grossMargin = netSales > 0 ? r2(grossProfit / netSales * 100) : 0;
+      const cats = /* @__PURE__ */ new Map();
+      for (const e of expenseRows(from, to)) cats.set(e.category, r2((cats.get(e.category) || 0) + e.amount));
+      const expenses = r2([...cats.values()].reduce((a, v) => a + v, 0));
       const net = r2(grossProfit - expenses);
+      const netMargin = netSales > 0 ? r2(net / netSales * 100) : 0;
       const rows = [
-        ["\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", salesTotal],
-        ["\u0645\u0631\u062A\u062C\u0639 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", -returns],
-        ["\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0628\u0636\u0627\u0639\u0629 \u0627\u0644\u0645\u0628\u0627\u0639\u0629", -cogs],
-        ["\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0631\u0628\u062D", grossProfit],
-        ["\u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A \u0627\u0644\u062A\u0634\u063A\u064A\u0644\u064A\u0629 \u0648\u0627\u0644\u0625\u062F\u0627\u0631\u064A\u0629", -expenses],
-        ["\u0635\u0627\u0641\u064A \u0627\u0644\u0631\u0628\u062D", net]
-      ].map((r) => [r[0], r2(r[1])]);
-      return { title: "\u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0648\u0627\u0644\u062E\u0633\u0627\u0626\u0631", head: ["\u0627\u0644\u0628\u064A\u0627\u0646", "\u0627\u0644\u0645\u0628\u0644\u063A"], rows };
+        ["\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", salesTotal, ""],
+        ["\u0645\u0631\u062A\u062C\u0639 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", -returns, ""],
+        ["\u0635\u0627\u0641\u064A \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", netSales, ""],
+        ["\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0628\u0636\u0627\u0639\u0629 \u0627\u0644\u0645\u0628\u0627\u0639\u0629", -cogs, ""],
+        ["\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0631\u0628\u062D", grossProfit, grossMargin + "%"]
+      ];
+      for (const [c, v] of cats) rows.push(["\u0645\u0635\u0631\u0648\u0641: " + c, -v, ""]);
+      rows.push(["\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A", -expenses, ""]);
+      rows.push(["\u0635\u0627\u0641\u064A \u0627\u0644\u0631\u0628\u062D", net, netMargin + "%"]);
+      return { title: "\u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0648\u0627\u0644\u062E\u0633\u0627\u0626\u0631", head: ["\u0627\u0644\u0628\u064A\u0627\u0646", "\u0627\u0644\u0645\u0628\u0644\u063A", "\u0627\u0644\u0646\u0633\u0628\u0629 \u0645\u0646 \u0635\u0627\u0641\u064A \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A"], rows };
     };
-    REPORTS.customers_debts = () => {
+    REPORTS.product_cost_detail = () => {
       const d2 = doc();
+      const rows = [];
+      for (const p of d2.items.filter((i) => i.kind === "finished")) {
+        const rec = d2.recipes.filter((r) => r.productId === p.id && r.active).sort((a, b) => b.version - a.version)[0];
+        if (!rec) continue;
+        let mat = 0;
+        for (const c of rec.components) {
+          const it = d2.items.find((i) => i.id === c.itemId);
+          if (it) mat += c.qty * (it.avgCost || 0);
+        }
+        mat = r2(mat);
+        const total = r2(mat + (rec.laborPerUnit || 0) + (rec.overheadPerUnit || 0) + (rec.extraPerUnit || 0));
+        const price = r2(p.salePrice || 0);
+        const profit = r2(price - total);
+        rows.push([
+          p.name,
+          "\u0625\u0635\u062F\u0627\u0631 " + rec.version,
+          mat,
+          r2(rec.laborPerUnit || 0),
+          r2(rec.overheadPerUnit || 0),
+          r2(rec.extraPerUnit || 0),
+          total,
+          price,
+          profit,
+          price > 0 ? r2(profit / price * 100) : 0
+        ]);
+      }
+      return { title: "\u062A\u0641\u0635\u064A\u0644 \u062A\u0643\u0644\u0641\u0629 \u0643\u0644 \u0645\u0646\u062A\u062C", head: ["\u0627\u0644\u0645\u0646\u062A\u062C", "\u0627\u0644\u0648\u0635\u0641\u0629", "\u062E\u0627\u0645\u0627\u062A", "\u0639\u0645\u0627\u0644\u0629", "\u0645\u0635\u0627\u0631\u064A\u0641", "\u0623\u062E\u0631\u0649", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u0633\u0639\u0631 \u0627\u0644\u0628\u064A\u0639", "\u0627\u0644\u0631\u0628\u062D", "\u0627\u0644\u0647\u0627\u0645\u0634 %"], rows };
+    };
+    REPORTS.receivables_aging = () => {
+      const d2 = doc();
+      const todayMs = Date.now();
       const rows = d2.customers.map((c) => {
         const bal = biz2.customerBalance(c.id);
-        const sales = d2.sales.filter((s) => s.customerId === c.id);
-        const last = sales.slice().sort((a, b) => (b.date || "").localeCompare(a.date || ""))[0];
-        return [c.name, c.phone || "", sales.length, r2(sales.reduce((a, s) => a + s.total, 0)), bal, last ? day(last.date) : "-"];
-      }).filter((r) => r[4] !== 0 || r[2] > 0).sort((a, b) => b[4] - a[4]);
-      return { title: "\u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u0648\u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0627\u062A", head: ["\u0627\u0644\u0639\u0645\u064A\u0644", "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646", "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631", "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A", "\u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0629", "\u0622\u062E\u0631 \u0634\u0631\u0627\u0621"], rows, totals: sumRows(rows, [3, 4]) };
-    };
-    REPORTS.suppliers_payables = () => {
-      const d2 = doc();
-      const rows = d2.suppliers.map((s) => {
-        const bal = biz2.supplierBalance(s.id);
-        const pur = d2.purchases.filter((p) => p.supplierId === s.id);
-        return [s.name, s.phone || "", pur.length, r2(pur.reduce((a, p) => a + p.total, 0)), bal];
-      }).filter((r) => r[4] !== 0 || r[2] > 0).sort((a, b) => b[4] - a[4]);
-      return { title: "\u0627\u0644\u0645\u0648\u0631\u062F\u0648\u0646 \u0648\u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0627\u062A", head: ["\u0627\u0644\u0645\u0648\u0631\u062F", "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646", "\u0639\u062F\u062F \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631", "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0634\u062A\u0631\u064A\u0627\u062A", "\u0627\u0644\u0645\u0633\u062A\u062D\u0642"], rows, totals: sumRows(rows, [3, 4]) };
-    };
-    REPORTS.treasury_flow = ({ from, to }) => {
-      const list = doc().treasury.filter((t) => inRange(t.date, from, to));
-      const rows = list.slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map((t) => [day(t.date), t.dir === "in" ? "\u0642\u0628\u0636" : "\u062F\u0641\u0639", r2(t.amount), t.reason, t.party || "", t.refNo || ""]);
-      const tin = r2(list.filter((t) => t.dir === "in").reduce((a, t) => a + t.amount, 0));
-      const tout = r2(list.filter((t) => t.dir === "out").reduce((a, t) => a + t.amount, 0));
-      return { title: "\u0627\u0644\u062E\u0632\u064A\u0646\u0629 \u0648\u0627\u0644\u062A\u062F\u0641\u0642\u0627\u062A \u0627\u0644\u0646\u0642\u062F\u064A\u0629", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0646\u0648\u0639", "\u0627\u0644\u0645\u0628\u0644\u063A", "\u0627\u0644\u0633\u0628\u0628", "\u0627\u0644\u0637\u0631\u0641", "\u0627\u0644\u0645\u0633\u062A\u0646\u062F"], rows, totals: ["\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", "", r2(tin - tout), "\u0642\u0628\u0636 " + tin + " / \u062F\u0641\u0639 " + tout, "", ""] };
-    };
-    REPORTS.price_compare = ({ from, to }) => {
-      const map = /* @__PURE__ */ new Map();
-      for (const p of purchaseRows(from, to)) {
-        for (const l of p.lines) {
-          const key = l.itemId + "|" + month(p.date);
-          const cur = map.get(key) || { name: l.itemName, m: month(p.date), qty: 0, value: 0, min: Infinity, max: 0 };
-          cur.qty += l.qty;
-          cur.value += l.unitCost * l.qty;
-          cur.min = Math.min(cur.min, l.unitCost);
-          cur.max = Math.max(cur.max, l.unitCost);
-          map.set(key, cur);
+        if (bal <= 0) return null;
+        const sales = d2.sales.filter((x) => x.customerId === c.id).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+        let credit = d2.payments.filter((p) => p.type === "customer" && p.partyId === c.id).reduce((a, p) => a + p.amount, 0);
+        credit += d2.saleReturns.filter((r) => r.customerId === c.id).reduce((a, r) => a + r.total, 0);
+        let d30 = 0, d60 = 0, d90 = 0, over = 0;
+        for (const s of sales) {
+          let unpaid = r2(s.total - (Number(s.paid) || 0));
+          if (unpaid <= 0) continue;
+          const use = Math.min(credit, unpaid);
+          credit = r2(credit - use);
+          unpaid = r2(unpaid - use);
+          if (unpaid <= 0) continue;
+          const age = Math.floor((todayMs - new Date(s.date).getTime()) / 864e5);
+          if (age <= 30) d30 += unpaid;
+          else if (age <= 60) d60 += unpaid;
+          else if (age <= 90) d90 += unpaid;
+          else over += unpaid;
         }
-      }
-      const rows = [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "ar") || a.m.localeCompare(b.m)).map((r) => [r.name, r.m, r3(r.qty), r2(r.value / r.qty), r2(r.min), r2(r.max)]);
-      return { title: "\u0645\u0642\u0627\u0631\u0646\u0629 \u0623\u0633\u0639\u0627\u0631 \u0634\u0631\u0627\u0621 \u0627\u0644\u062E\u0627\u0645\u0627\u062A", head: ["\u0627\u0644\u062E\u0627\u0645\u0629", "\u0627\u0644\u0634\u0647\u0631", "\u0627\u0644\u0643\u0645\u064A\u0629", "\u0645\u062A\u0648\u0633\u0637 \u0627\u0644\u0633\u0639\u0631", "\u0623\u0642\u0644 \u0633\u0639\u0631", "\u0623\u0639\u0644\u0649 \u0633\u0639\u0631"], rows };
-    };
-    REPORTS.production_vs_sale = ({ from, to }) => {
-      const d2 = doc();
-      const sold = /* @__PURE__ */ new Map();
-      for (const s of salesRows(from, to)) for (const l of s.lines) {
-        const cur = sold.get(l.itemId) || { qty: 0, total: 0, cost: 0 };
-        cur.qty += l.qty;
-        cur.total += l.lineTotal;
-        cur.cost += l.cost;
-        sold.set(l.itemId, cur);
-      }
-      const rows = productionRows(from, to).map((p) => {
-        const s = sold.get(p.productId) || { qty: 0, total: 0 };
-        return [p.productName, r3(p.actualQty), r2(p.unitCost), r2(d2.items.find((i) => i.id === p.productId)?.salePrice || 0), r3(s.qty), r2(s.total)];
-      });
-      return { title: "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0625\u0646\u062A\u0627\u062C \u0645\u0642\u0627\u0628\u0644 \u0633\u0639\u0631 \u0627\u0644\u0628\u064A\u0639", head: ["\u0627\u0644\u0645\u0646\u062A\u062C", "\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0645\u0646\u062A\u062C\u0629", "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0648\u062D\u062F\u0629", "\u0633\u0639\u0631 \u0627\u0644\u0628\u064A\u0639", "\u0627\u0644\u0643\u0645\u064A\u0629 \u0627\u0644\u0645\u0628\u0627\u0639\u0629", "\u0642\u064A\u0645\u0629 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A"], rows };
-    };
-    REPORTS.production_detail = ({ from, to }) => {
-      const rows = [];
-      for (const p of productionRows(from, to)) {
-        rows.push([day(p.date), p.no, p.productName, r3(p.actualQty), r2(p.unitCost), r2(p.totalCost), "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0645\u0631"]);
-        for (const c of p.components) rows.push(["", "", "  - " + c.itemName, r3(c.qty), r2(c.unitCost), r2(c.cost), ""]);
-      }
-      return { title: "\u062D\u0631\u0643\u0629 \u0623\u0648\u0627\u0645\u0631 \u0627\u0644\u0625\u0646\u062A\u0627\u062C \u0648\u062A\u0641\u0627\u0635\u064A\u0644\u0647\u0627", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0623\u0645\u0631", "\u0627\u0644\u0645\u0646\u062A\u062C / \u0627\u0644\u062E\u0627\u0645\u0629", "\u0627\u0644\u0643\u0645\u064A\u0629", "\u0627\u0644\u062A\u0643\u0644\u0641\u0629", "\u0627\u0644\u0642\u064A\u0645\u0629", "\u0645\u0644\u0627\u062D\u0638\u0629"], rows };
-    };
-    REPORTS.employees_wages = () => {
-      const d2 = doc();
-      const rows = d2.employees.map((e) => {
-        const pays = d2.payrolls.filter((p) => p.employeeId === e.id);
-        const due = pays.reduce((a, p) => a + (p.net || 0), 0);
-        const paid = pays.reduce((a, p) => a + (p.paid || 0), 0);
-        return [e.name, e.wageType === "daily" ? "\u064A\u0648\u0645\u064A" : "\u0634\u0647\u0631\u064A", r2(e.wage), r2(due), r2(paid), r2(due - paid)];
-      });
-      return { title: "\u0627\u0644\u0645\u0648\u0638\u0641\u0648\u0646 \u0648\u0627\u0644\u0623\u062C\u0648\u0631", head: ["\u0627\u0644\u0645\u0648\u0638\u0641", "\u0646\u0648\u0639 \u0627\u0644\u0623\u062C\u0631", "\u0642\u064A\u0645\u0629 \u0627\u0644\u0623\u062C\u0631", "\u0627\u0644\u0645\u0633\u062A\u062D\u0642", "\u0627\u0644\u0645\u062F\u0641\u0648\u0639", "\u0627\u0644\u0645\u062A\u0628\u0642\u064A"], rows, totals: sumRows(rows, [3, 4, 5]) };
-    };
-    REPORTS.partners = () => {
-      const d2 = doc();
-      const rows = d2.partners.map((p) => {
-        const moves = d2.partnerMoves.filter((m) => m.partnerId === p.id);
-        const cap = moves.filter((m) => m.type === "capital").reduce((a, m) => a + m.amount, 0);
-        const wd = moves.filter((m) => m.type === "withdraw").reduce((a, m) => a + m.amount, 0);
-        return [p.name, r2(p.share || 0), r2(cap), r2(wd), r2(cap - wd)];
-      });
-      return { title: "\u062D\u0633\u0627\u0628\u0627\u062A \u0627\u0644\u0634\u0631\u0643\u0627\u0621", head: ["\u0627\u0644\u0634\u0631\u064A\u0643", "\u0646\u0633\u0628\u0629 \u0627\u0644\u0634\u0631\u0627\u0643\u0629 %", "\u0631\u0623\u0633 \u0627\u0644\u0645\u0627\u0644 \u0648\u0627\u0644\u0645\u0633\u0627\u0647\u0645\u0627\u062A", "\u0627\u0644\u0633\u062D\u0648\u0628\u0627\u062A", "\u0627\u0644\u0631\u0635\u064A\u062F"], rows, totals: sumRows(rows, [2, 3, 4]) };
-    };
-    REPORTS.sales_list = ({ from, to }) => {
-      const rows = salesRows(from, to).slice().sort((a, b) => (a.date || "").localeCompare(b.date || "")).map((s) => [day(s.date), s.no, s.customerName, r2(s.total), r2(s.paid), r2(s.total - s.paid), r2(s.profit), s.method]);
-      return { title: "\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0628\u064A\u0639", head: ["\u0627\u0644\u062A\u0627\u0631\u064A\u062E", "\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629", "\u0627\u0644\u0639\u0645\u064A\u0644", "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", "\u0627\u0644\u0645\u062F\u0641\u0648\u0639", "\u0627\u0644\u0645\u062A\u0628\u0642\u064A", "\u0627\u0644\u0631\u0628\u062D", "\u0627\u0644\u062F\u0641\u0639"], rows, totals: sumRows(rows, [3, 4, 5, 6]) };
+        return [c.name, c.phone || "", r2(bal), r2(d30), r2(d60), r2(d90), r2(over)];
+      }).filter(Boolean).sort((a, b) => b[2] - a[2]);
+      return { title: "\u0623\u0639\u0645\u0627\u0631 \u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0627\u062A", head: ["\u0627\u0644\u0639\u0645\u064A\u0644", "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646", "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A", "\u062D\u062A\u0649 \u0663\u0660 \u064A\u0648\u0645", "\u0663\u0661-\u0666\u0660", "\u0666\u0661-\u0669\u0660", "\u0623\u0643\u062B\u0631 \u0645\u0646 \u0669\u0660"], rows, totals: sumRows(rows, [2, 3, 4, 5, 6]) };
     };
     function sumRows(rows, idx) {
       const out = rows[0] ? rows[0].map((_, i) => idx.includes(i) ? 0 : "") : [];
@@ -1282,6 +1256,8 @@ var require_reports = __commonJS({
       ["product_cost", "\u062A\u0643\u0644\u0641\u0629 \u0627\u0644\u0645\u0646\u062A\u062C\u0627\u062A"],
       ["profit_product", "\u0627\u0644\u0631\u0628\u062D \u0644\u0643\u0644 \u0645\u0646\u062A\u062C"],
       ["pnl", "\u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0648\u0627\u0644\u062E\u0633\u0627\u0626\u0631"],
+      ["product_cost_detail", "\u062A\u0641\u0635\u064A\u0644 \u062A\u0643\u0644\u0641\u0629 \u0643\u0644 \u0645\u0646\u062A\u062C"],
+      ["receivables_aging", "\u0623\u0639\u0645\u0627\u0631 \u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0627\u062A"],
       ["expenses", "\u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A"],
       ["customers_debts", "\u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u0648\u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0627\u062A"],
       ["suppliers_payables", "\u0627\u0644\u0645\u0648\u0631\u062F\u0648\u0646 \u0648\u0627\u0644\u0645\u0633\u062A\u062D\u0642\u0627\u062A"],
@@ -1326,7 +1302,27 @@ var require_reports = __commonJS({
         recentPurchases: d2.purchases.slice(0, 5).map((p) => ({ no: p.no, date: p.date, supplierName: p.supplierName, total: p.total })),
         recentProduction: d2.production.slice(0, 5).map((p) => ({ no: p.no, date: p.date, productName: p.productName, actualQty: p.actualQty, unitCost: p.unitCost })),
         recentSales: d2.sales.slice(0, 5).map((s) => ({ no: s.no, date: s.date, customerName: s.customerName, total: s.total })),
-        counts: { items: d2.items.length, suppliers: d2.suppliers.length, customers: d2.customers.length }
+        counts: { items: d2.items.length, suppliers: d2.suppliers.length, customers: d2.customers.length },
+        series: (() => {
+          const out = [];
+          for (let i = 6; i >= 0; i--) {
+            const day2 = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10);
+            out.push({ day: day2, total: r2(d2.sales.filter((s) => day2 === (s.date || "").slice(0, 10)).reduce((a, s) => a + s.total, 0)) });
+          }
+          return out;
+        })(),
+        topProducts: (() => {
+          const map = /* @__PURE__ */ new Map();
+          for (const s of sales) for (const l of s.lines) {
+            const cur = map.get(l.itemId) || { name: l.itemName, qty: 0, total: 0, cost: 0 };
+            cur.qty += l.qty;
+            cur.total += l.lineTotal;
+            cur.cost += l.cost;
+            map.set(l.itemId, cur);
+          }
+          return [...map.values()].sort((a, b) => b.total - b.cost - (a.total - a.cost)).slice(0, 5).map((x) => ({ name: x.name, qty: r3(x.qty), total: r2(x.total), profit: r2(x.total - x.cost) }));
+        })(),
+        overdue: d2.customers.map((c) => ({ name: c.name, balance: biz2.customerBalance(c.id) })).filter((x) => x.balance > 0).sort((a, b) => b.balance - a.balance).slice(0, 5)
       };
     }
     module2.exports = { REPORTS, REPORT_LIST, run, dashboard };

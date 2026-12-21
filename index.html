@@ -413,6 +413,30 @@ async function pageDashboard(view) {
         ${d.lowStock.map(i => `<tr><td>${esc(i.name)}</td><td class="num neg">${fmt(i.qty)}</td><td class="num">${fmt(i.minQty)}</td><td>${esc(i.unit)}</td><td><a class="btn sm" href="#/stock/${i.id}">حركتها</a></td></tr>`).join('')}
       </tbody></table>` : '<div class="empty">كل الخامات فوق حد الطلب</div>'}</div>
     </div>
+    <div class="panel">
+      <div class="panel-head"><h3>مبيعات آخر ٧ أيام</h3><div class="spacer"></div><span class="muted">${money((d.series || []).reduce((a, x) => a + x.total, 0))}</span></div>
+      <div class="panel-body">
+        <div style="display:flex;align-items:flex-end;gap:10px;height:130px">
+          ${(d.series || []).map(x => {
+            const max = Math.max(1, ...(d.series || []).map(y => y.total));
+            const h = Math.round((x.total / max) * 100);
+            return `<div style="flex:1;text-align:center">
+              <div style="font-size:11px;color:#6b7c8c;margin-bottom:4px">${x.total ? fmt(x.total) : ''}</div>
+              <div style="height:${Math.max(3, h)}%;background:${x.total ? '#0f3d3e' : '#e2e8ec'};border-radius:6px 6px 0 0;min-height:4px"></div>
+              <div style="font-size:11px;color:#6b7c8c;margin-top:6px">${x.day.slice(5)}</div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
+      <div class="panel"><div class="panel-head"><h3>أعلى المنتجات ربحاً في الفترة</h3></div><div class="panel-body p0">
+        ${(d.topProducts || []).length ? `<table><tbody>${d.topProducts.map(x => `<tr><td>${esc(x.name)}</td><td class="num">${fmt(x.qty)}</td><td class="num pos">${money(x.profit)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا مبيعات في الفترة</div>'}
+      </div></div>
+      <div class="panel"><div class="panel-head"><h3>أكبر مديونيات</h3><div class="spacer"></div><a class="btn sm" href="#/customers">العملاء</a></div><div class="panel-body p0">
+        ${(d.overdue || []).length ? `<table><tbody>${d.overdue.map(x => `<tr><td>${esc(x.name)}</td><td class="num neg">${money(x.balance)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا مديونيات</div>'}
+      </div></div>
+    </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
       <div class="panel"><div class="panel-head"><h3>آخر أوامر الإنتاج</h3></div><div class="panel-body p0">
         ${d.recentProduction.length ? `<table><tbody>${d.recentProduction.map(p => `<tr><td>${esc(p.productName)}</td><td class="num">${fmt(p.actualQty)}</td><td class="num">${money(p.unitCost)}</td><td class="muted">${dt(p.date)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا يوجد إنتاج بعد</div>'}
