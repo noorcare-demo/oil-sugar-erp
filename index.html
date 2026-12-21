@@ -194,6 +194,8 @@ textarea { min-height: 64px; resize: vertical; }
 .att-cell.gold { background: #d4a017; color: #fff; border-color: #d4a017; }
 .att-cell.muted { background: #e2e8ec; color: #33414d; }
 
+@media (max-width: 720px) { .hide-sm { display: none !important; } }
+
 </style>
 </head>
 <body>
@@ -539,7 +541,7 @@ async function pagePurchases(view) {
         ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المورد</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>
         ${list.map(p => `<tr>
           <td>${dt(p.date)}</td><td class="num">${esc(p.no)}</td><td>${esc(p.supplierName)}</td>
-          <td class="muted">${p.lines.map(l => esc(l.itemName)).join('، ')}</td>
+          <td class="muted hide-sm">${p.lines.map(l => esc(l.itemName)).join('، ')}</td>
           <td class="num">${money(p.total)}</td><td class="num">${money(p.paid)}</td>
           <td class="num ${p.total - p.paid > 0 ? 'neg' : ''}">${money(p.total - p.paid)}</td>
           <td><button class="btn sm" data-view="${p.id}">عرض</button></td></tr>`).join('')}
@@ -1367,7 +1369,7 @@ async function pageSales(view) {
       <div class="panel-body p0">
         ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الربح</th><th></th></tr></thead><tbody>
         ${list.map(s => `<tr><td>${dt(s.date)}</td><td class="num">${esc(s.no)}</td><td>${esc(s.customerName)}</td>
-          <td class="muted">${s.lines.map(l => esc(l.itemName) + ' × ' + fmt(l.qty)).join('، ')}</td>
+          <td class="muted hide-sm">${s.lines.map(l => esc(l.itemName) + ' × ' + fmt(l.qty)).join('، ')}</td>
           <td class="num">${money(s.total)}</td><td class="num">${money(s.paid)}</td>
           <td class="num pos">${money(s.profit)}</td>
           <td><button class="btn sm" data-view="${s.id}">عرض</button></td></tr>`).join('')}
