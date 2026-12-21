@@ -300,11 +300,15 @@ const NAV = [
   { id: 'recipes', label: 'وصفات الإنتاج', icon: '📝' },
   { grp: 'البيع' },
   { id: 'sales', label: 'المبيعات', icon: '⭱' },
+  { id: 'returns', label: 'مرتجعات البيع', icon: '↩' },
   { id: 'customers', label: 'العملاء', icon: '👥' },
   { grp: 'الحسابات' },
   { id: 'treasury', label: 'الخزينة', icon: '💵' },
   { id: 'expenses', label: 'المصروفات', icon: '🧾' },
+  { id: 'employees', label: 'الموظفون والأجور', icon: '👷' },
+  { id: 'partners', label: 'الشركاء', icon: '🤝' },
   { id: 'reports', label: 'التقارير', icon: '📊' },
+  { id: 'import', label: 'استيراد من Excel', icon: '📥' },
   { id: 'settings', label: 'الإعدادات والنسخ الاحتياطي', icon: '⚙' },
 ];
 
@@ -332,7 +336,7 @@ async function refresh() {
   el('cost-method').textContent = S.settings.costingMethod === 'fifo' ? 'التقييم: FIFO' : 'التقييم: متوسط مرجح';
 }
 
-const TITLES = { dashboard: 'الرئيسية', purchases: 'المشتريات', suppliers: 'الموردون', raw: 'الخامات', stock: 'المخازن وحركة الأصناف', stocktake: 'الجرد والتسويات', production: 'أوامر الإنتاج', finished: 'المنتجات النهائية', recipes: 'وصفات الإنتاج', sales: 'المبيعات', customers: 'العملاء', treasury: 'الخزينة', expenses: 'المصروفات', reports: 'التقارير', settings: 'الإعدادات والنسخ الاحتياطي' };
+const TITLES = { returns: 'مرتجعات البيع', employees: 'الموظفون والأجور', partners: 'الشركاء', import: 'استيراد من Excel', dashboard: 'الرئيسية', purchases: 'المشتريات', suppliers: 'الموردون', raw: 'الخامات', stock: 'المخازن وحركة الأصناف', stocktake: 'الجرد والتسويات', production: 'أوامر الإنتاج', finished: 'المنتجات النهائية', recipes: 'وصفات الإنتاج', sales: 'المبيعات', customers: 'العملاء', treasury: 'الخزينة', expenses: 'المصروفات', reports: 'التقارير', settings: 'الإعدادات والنسخ الاحتياطي' };
 
 async function route() {
   const hash = location.hash.replace(/^#\/?/, '') || 'dashboard';
@@ -354,6 +358,10 @@ async function route() {
     if (path === 'stocktake') return pageStocktake(view);
     if (path === 'sales') return arg === 'new' ? pageSaleForm(view) : pageSales(view);
     if (path === 'customers') return arg ? pageCustomerStatement(view, arg) : pageCustomers(view);
+    if (path === 'returns') return pageReturns(view);
+    if (path === 'employees') return pageEmployees(view);
+    if (path === 'partners') return pagePartners(view);
+    if (path === 'import') return pageImport(view);
     if (path === 'treasury') return pageTreasury(view);
     if (path === 'expenses') return pageExpenses(view);
     if (path === 'reports') return pageReports(view, arg);
@@ -1590,6 +1598,321 @@ async function pageSettings(view) {
   el('pw-save').onclick = async () => {
     try { await api('/password', { method: 'POST', body: { oldPassword: el('pw-old').value, newPassword: el('pw-new').value } }); toast('تم تغيير كلمة المرور'); }
     catch (e) { toast(e.message, true); }
+  };
+}
+
+/* ---------------------------------------------------------------- sales returns */
+async function pageReturns(view) {
+  const list = await api('/sales/returns');
+  const sales = await api('/sales');
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">عدد المرتجعات</div><div class="v">${list.length}</div></div>
+      <div class="card red"><div class="k">إجمالي المرتجعات</div><div class="v">${money(list.reduce((a, r) => a + r.total, 0))}</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>مرتجعات البيع</h3><div class="spacer"></div><button class="btn primary" id="r-new">+ مرتجع جديد</button></div>
+      <div class="panel-body p0">
+        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>المستند</th><th>الفاتورة</th><th>العميل</th><th>الأصناف</th><th>القيمة</th><th>المردود نقداً</th></tr></thead><tbody>
+        ${list.map(r => `<tr><td>${dt(r.date)}</td><td class="num">${esc(r.no)}</td><td class="num">${esc(r.saleNo)}</td><td>${esc(r.customerName)}</td>
+          <td class="muted">${r.lines.map(l => esc(l.itemName) + ' × ' + fmt(l.qty)).join('، ')}</td>
+          <td class="num">${money(r.total)}</td><td class="num">${money(r.refund)}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد مرتجعات</div>'}
+      </div>
+    </div>`;
+  el('r-new').onclick = () => returnModal(sales);
+}
+
+function returnModal(sales) {
+  if (!sales.length) return toast('لا توجد فواتير بيع بعد', true);
+  openModal('مرتجع بيع جديد', `
+    <div class="field"><label>الفاتورة الأصلية</label>
+      <select id="rt-sale">${sales.map(s => `<option value="${s.id}">${esc(s.no)} — ${esc(s.customerName)} — ${money(s.total)}</option>`).join('')}</select></div>
+    <div class="section-title">الأصناف المرتجعة</div>
+    <table class="line-editor"><thead><tr><th>الصنف</th><th>المباع</th><th>المرتجع</th><th>السعر</th><th>القيمة</th></tr></thead><tbody id="rt-lines"></tbody></table>
+    <div class="form-grid" style="margin-top:12px">
+      <div class="field"><label>المبلغ المردود نقداً</label><input id="rt-refund" type="number" step="any" value="0"></div>
+      <div class="field"><label>التاريخ</label><input id="rt-date" type="date" value="${today()}"></div>
+      <div class="field"><label>سبب الإرجاع</label><input id="rt-notes"></div>
+    </div>
+    <button class="btn primary wide" id="rt-save">حفظ المرتجع وإرجاع المخزون</button>`, body => {
+    const saleSel = body.querySelector('#rt-sale');
+    const linesBody = body.querySelector('#rt-lines');
+    const render = () => {
+      const s = sales.find(x => x.id === saleSel.value);
+      linesBody.innerHTML = s.lines.map((l, i) => `<tr><td>${esc(l.itemName)}</td><td class="num">${fmt(l.qty)}</td>
+        <td><input type="number" step="any" min="0" max="${l.qty}" value="0" data-i="${i}" class="rt-qty"></td>
+        <td class="num">${money(l.unitPrice)}</td><td class="rt-val num">0</td></tr>`).join('');
+      linesBody.querySelectorAll('.rt-qty').forEach(inp => inp.oninput = () => {
+        const s2 = sales.find(x => x.id === saleSel.value);
+        const l = s2.lines[Number(inp.dataset.i)];
+        const q = Math.min(Number(inp.value) || 0, l.qty);
+        inp.closest('tr').querySelector('.rt-val').textContent = money(q * l.unitPrice);
+      });
+    };
+    saleSel.onchange = render;
+    render();
+    body.querySelector('#rt-save').onclick = async () => {
+      const s = sales.find(x => x.id === saleSel.value);
+      const lines = [...linesBody.querySelectorAll('.rt-qty')].map(inp => {
+        const l = s.lines[Number(inp.dataset.i)];
+        return { itemId: l.itemId, qty: Number(inp.value) || 0, unitPrice: l.unitPrice };
+      }).filter(l => l.qty > 0);
+      if (!lines.length) return toast('حدد كمية مرتجعة واحدة على الأقل', true);
+      try {
+        const r = await api('/sales/returns', { method: 'POST', body: {
+          saleId: s.id, lines, date: body.querySelector('#rt-date').value,
+          refund: Number(body.querySelector('#rt-refund').value) || 0, notes: body.querySelector('#rt-notes').value
+        } });
+        closeModal(); await refresh(); toast('تم تسجيل المرتجع ' + r.no); route();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+/* ---------------------------------------------------------------- employees */
+async function pageEmployees(view) {
+  const emps = await api('/employees');
+  const payrolls = await api('/payrolls');
+  const att = await api('/attendance');
+  const todayStr = today();
+  const todayAtt = att.filter(a => a.date === todayStr);
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">عدد الموظفين</div><div class="v">${emps.length}</div></div>
+      <div class="card"><div class="k">إجمالي المستحق</div><div class="v">${money(payrolls.reduce((a, p) => a + p.net, 0))}</div></div>
+      <div class="card red"><div class="k">غير المدفوع</div><div class="v">${money(payrolls.reduce((a, p) => a + p.remaining, 0))}</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>الموظفون وحضور اليوم</h3><div class="spacer"></div><button class="btn primary" id="e-new">+ موظف</button></div>
+      <div class="panel-body p0">
+        ${emps.length ? `<table><thead><tr><th>الاسم</th><th>التليفون</th><th>طبيعة العمل</th><th>نوع الأجر</th><th>قيمة الأجر</th><th>حضور اليوم</th><th></th></tr></thead><tbody>
+        ${emps.map(e => {
+          const a = todayAtt.find(x => x.employeeId === e.id);
+          return `<tr><td><strong>${esc(e.name)}</strong></td><td class="num">${esc(e.phone || '-')}</td><td>${esc(e.job || '-')}</td>
+            <td>${e.wageType === 'daily' ? 'يومي' : 'شهري'}</td><td class="num">${money(e.wage)}</td>
+            <td><select class="att-sel" data-emp="${e.id}">
+              <option value="present" ${a && a.status === 'present' ? 'selected' : ''}>حاضر</option>
+              <option value="absent" ${a && a.status === 'absent' ? 'selected' : ''}>غائب</option>
+              <option value="leave" ${a && a.status === 'leave' ? 'selected' : ''}>إجازة</option>
+              <option value="half" ${a && a.status === 'half' ? 'selected' : ''}>نصف يوم</option>
+            </select></td>
+            <td class="row-line"><button class="btn sm" data-pay="${e.id}">تصفية</button><button class="btn sm" data-edit="${e.id}">تعديل</button></td></tr>`;
+        }).join('')}
+        </tbody></table>` : '<div class="empty">لا يوجد موظفون بعد</div>'}
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>التصفيات</h3></div>
+      <div class="panel-body p0">
+        ${payrolls.length ? `<table><thead><tr><th>التاريخ</th><th>المستند</th><th>الموظف</th><th>الأيام</th><th>الأجر</th><th>مكافآت</th><th>خصومات</th><th>سلف</th><th>الصافي</th><th>المدفوع</th><th>المتبقي</th></tr></thead><tbody>
+        ${payrolls.map(p => `<tr><td>${dt(p.date)}</td><td class="num">${esc(p.no)}</td><td>${esc(p.employeeName)}</td><td class="num">${fmt(p.days)}</td>
+          <td class="num">${money(p.gross)}</td><td class="num">${money(p.bonuses)}</td><td class="num">${money(p.deductions)}</td><td class="num">${money(p.advances)}</td>
+          <td class="num"><strong>${money(p.net)}</strong></td><td class="num">${money(p.paid)}</td><td class="num neg">${money(p.remaining)}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد تصفيات بعد</div>'}
+      </div>
+    </div>`;
+  el('e-new').onclick = () => employeeModal();
+  view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => employeeModal(emps.find(e => e.id === b.dataset.edit)));
+  view.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => payrollModal(emps.find(e => e.id === b.dataset.pay), att));
+  view.querySelectorAll('.att-sel').forEach(sel => sel.onchange = async () => {
+    try { await api('/attendance', { method: 'POST', body: { employeeId: sel.dataset.emp, date: todayStr, status: sel.value } }); toast('تم تسجيل الحضور'); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+
+function employeeModal(e) {
+  openModal(e ? 'تعديل موظف' : 'موظف جديد', `
+    <div class="form-grid">
+      <div class="field"><label>الاسم</label><input id="em-name" value="${e ? esc(e.name) : ''}"></div>
+      <div class="field"><label>التليفون</label><input id="em-phone" value="${e ? esc(e.phone || '') : ''}"></div>
+      <div class="field"><label>طبيعة العمل</label><input id="em-job" value="${e ? esc(e.job || '') : ''}" placeholder="تعبئة / تخزين / توزيع"></div>
+      <div class="field"><label>تاريخ البداية</label><input id="em-start" type="date" value="${e ? e.startDate || '' : today()}"></div>
+      <div class="field"><label>نوع الأجر</label><select id="em-type"><option value="daily" ${e && e.wageType === 'daily' ? 'selected' : ''}>يومي</option><option value="monthly" ${e && e.wageType === 'monthly' ? 'selected' : ''}>شهري</option></select></div>
+      <div class="field"><label>قيمة الأجر</label><input id="em-wage" type="number" step="any" value="${e ? e.wage : 0}"></div>
+    </div>
+    <button class="btn primary wide" id="em-save">حفظ</button>`, body => {
+    body.querySelector('#em-save').onclick = async () => {
+      const data = {
+        name: body.querySelector('#em-name').value, phone: body.querySelector('#em-phone').value,
+        job: body.querySelector('#em-job').value, startDate: body.querySelector('#em-start').value,
+        wageType: body.querySelector('#em-type').value, wage: Number(body.querySelector('#em-wage').value) || 0
+      };
+      try {
+        if (e) await api('/employees/' + e.id, { method: 'PUT', body: data });
+        else await api('/employees', { method: 'POST', body: data });
+        closeModal(); route(); toast('تم الحفظ');
+      } catch (err) { toast(err.message, true); }
+    };
+  });
+}
+
+function payrollModal(emp, att) {
+  const month = new Date().toISOString().slice(0, 7);
+  const present = att.filter(a => a.employeeId === emp.id && a.date.slice(0, 7) === month && (a.status === 'present' || a.status === 'half')).length;
+  const days = emp.wageType === 'daily' ? present : 30;
+  openModal('تصفية حساب: ' + emp.name, `
+    <div class="kv" style="margin-bottom:12px">
+      <div class="k">نوع الأجر</div><div>${emp.wageType === 'daily' ? 'يومي' : 'شهري'} — ${money(emp.wage)}</div>
+      <div class="k">أيام الحضور هذا الشهر</div><div>${present}</div>
+    </div>
+    <div class="form-grid">
+      <div class="field"><label>عدد الأيام المحتسبة</label><input id="pr-days" type="number" step="any" value="${days}"></div>
+      <div class="field"><label>مكافآت</label><input id="pr-bon" type="number" step="any" value="0"></div>
+      <div class="field"><label>خصومات</label><input id="pr-ded" type="number" step="any" value="0"></div>
+      <div class="field"><label>سلف</label><input id="pr-adv" type="number" step="any" value="0"></div>
+      <div class="field"><label>المدفوع الآن</label><input id="pr-paid" type="number" step="any" value="0"></div>
+      <div class="field"><label>التاريخ</label><input id="pr-date" type="date" value="${today()}"></div>
+    </div>
+    <div class="breakdown" style="margin-top:12px">
+      <div class="stat"><div class="k">الأجر الإجمالي</div><div class="v" id="pr-gross">0</div></div>
+      <div class="stat"><div class="k">الصافي</div><div class="v" id="pr-net">0</div></div>
+      <div class="stat"><div class="k">المتبقي</div><div class="v" id="pr-rem">0</div></div>
+    </div>
+    <button class="btn primary wide" id="pr-save">حفظ التصفية</button>`, body => {
+    const calc = () => {
+      const d = Number(body.querySelector('#pr-days').value) || 0;
+      const gross = emp.wageType === 'daily' ? emp.wage * d : emp.wage;
+      const net = gross + (Number(body.querySelector('#pr-bon').value) || 0) - (Number(body.querySelector('#pr-ded').value) || 0) - (Number(body.querySelector('#pr-adv').value) || 0);
+      body.querySelector('#pr-gross').textContent = money(gross);
+      body.querySelector('#pr-net').textContent = money(net);
+      body.querySelector('#pr-rem').textContent = money(net - (Number(body.querySelector('#pr-paid').value) || 0));
+    };
+    body.querySelectorAll('input').forEach(i => i.oninput = calc);
+    calc();
+    body.querySelector('#pr-save').onclick = async () => {
+      try {
+        await api('/payrolls', { method: 'POST', body: {
+          employeeId: emp.id, days: Number(body.querySelector('#pr-days').value) || 0,
+          bonuses: Number(body.querySelector('#pr-bon').value) || 0,
+          deductions: Number(body.querySelector('#pr-ded').value) || 0,
+          advances: Number(body.querySelector('#pr-adv').value) || 0,
+          paid: Number(body.querySelector('#pr-paid').value) || 0,
+          date: body.querySelector('#pr-date').value
+        } });
+        closeModal(); route(); toast('تم حفظ التصفية');
+      } catch (err) { toast(err.message, true); }
+    };
+  });
+}
+
+/* ---------------------------------------------------------------- partners */
+async function pagePartners(view) {
+  const partners = await api('/partners');
+  const moves = await api('/partner-moves');
+  const totalShare = partners.reduce((a, p) => a + p.share, 0);
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card"><div class="k">عدد الشركاء</div><div class="v">${partners.length}</div></div>
+      <div class="card"><div class="k">إجمالي رأس المال</div><div class="v">${money(partners.reduce((a, p) => a + p.capital, 0))}</div></div>
+      <div class="card"><div class="k">السحوبات والتوزيعات</div><div class="v">${money(partners.reduce((a, p) => a + p.withdraw + p.distributed, 0))}</div></div>
+      <div class="card ${Math.abs(totalShare - 100) > 0.01 ? 'red' : ''}"><div class="k">مجموع النسب</div><div class="v">${fmt(totalShare)}%</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>حسابات الشركاء</h3><div class="spacer"></div><button class="btn primary" id="p-new">+ شريك</button></div>
+      <div class="panel-body p0">
+        ${partners.length ? `<table><thead><tr><th>الشريك</th><th>النسبة</th><th>رأس المال والمساهمات</th><th>السحوبات</th><th>الأرباح الموزعة</th><th>الرصيد</th><th></th></tr></thead><tbody>
+        ${partners.map(p => `<tr><td><strong>${esc(p.name)}</strong></td><td class="num">${fmt(p.share)}%</td>
+          <td class="num">${money(p.capital)}</td><td class="num">${money(p.withdraw)}</td><td class="num">${money(p.distributed)}</td>
+          <td class="num">${money(p.balance)}</td>
+          <td class="row-line"><button class="btn sm" data-move="${p.id}">حركة</button><button class="btn sm" data-edit="${p.id}">تعديل</button></td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا يوجد شركاء بعد</div>'}
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>حركات الشركاء</h3></div>
+      <div class="panel-body p0">
+        ${moves.length ? `<table><thead><tr><th>التاريخ</th><th>الشريك</th><th>النوع</th><th>المبلغ</th><th>ملاحظات</th></tr></thead><tbody>
+        ${moves.map(m => `<tr><td>${dt(m.date)}</td><td>${esc(m.partnerName)}</td>
+          <td>${m.type === 'capital' ? '<span class="tag ok">مساهمة</span>' : m.type === 'withdraw' ? '<span class="tag warn">سحب</span>' : '<span class="tag">توزيع أرباح</span>'}</td>
+          <td class="num">${money(m.amount)}</td><td class="muted">${esc(m.notes || '')}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد حركات</div>'}
+      </div>
+    </div>`;
+  el('p-new').onclick = () => partnerModal();
+  view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => partnerModal(partners.find(p => p.id === b.dataset.edit)));
+  view.querySelectorAll('[data-move]').forEach(b => b.onclick = () => partnerMoveModal(partners.find(p => p.id === b.dataset.move)));
+}
+
+function partnerModal(p) {
+  openModal(p ? 'تعديل شريك' : 'شريك جديد', `
+    <div class="form-grid">
+      <div class="field"><label>الاسم</label><input id="pa-name" value="${p ? esc(p.name) : ''}"></div>
+      <div class="field"><label>التليفون</label><input id="pa-phone" value="${p ? esc(p.phone || '') : ''}"></div>
+      <div class="field"><label>نسبة الشراكة %</label><input id="pa-share" type="number" step="any" value="${p ? p.share : 0}"></div>
+    </div>
+    <button class="btn primary wide" id="pa-save">حفظ</button>`, body => {
+    body.querySelector('#pa-save').onclick = async () => {
+      const data = { name: body.querySelector('#pa-name').value, phone: body.querySelector('#pa-phone').value, share: Number(body.querySelector('#pa-share').value) || 0 };
+      try {
+        if (p) await api('/partners/' + p.id, { method: 'PUT', body: data });
+        else await api('/partners', { method: 'POST', body: data });
+        closeModal(); route(); toast('تم الحفظ');
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+function partnerMoveModal(p) {
+  openModal('حركة شريك: ' + p.name, `
+    <div class="form-grid">
+      <div class="field"><label>النوع</label><select id="pmv-type"><option value="capital">مساهمة / إضافة رأس مال</option><option value="withdraw">سحب شخصي</option><option value="distribution">توزيع أرباح</option></select></div>
+      <div class="field"><label>المبلغ</label><input id="pmv-amount" type="number" step="any"></div>
+      <div class="field"><label>التاريخ</label><input id="pmv-date" type="date" value="${today()}"></div>
+      <div class="field"><label>ملاحظات</label><input id="pmv-notes"></div>
+    </div>
+    <button class="btn primary wide" id="pmv-save">حفظ الحركة</button>`, body => {
+    body.querySelector('#pmv-save').onclick = async () => {
+      try {
+        await api('/partner-moves', { method: 'POST', body: {
+          partnerId: p.id, type: body.querySelector('#pmv-type').value,
+          amount: Number(body.querySelector('#pmv-amount').value) || 0,
+          date: body.querySelector('#pmv-date').value, notes: body.querySelector('#pmv-notes').value
+        } });
+        closeModal(); route(); toast('تم تسجيل الحركة');
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+/* ---------------------------------------------------------------- excel import */
+async function pageImport(view) {
+  view.innerHTML = `
+    <div class="panel"><div class="panel-head"><h3>استيراد الأصناف من Excel</h3></div><div class="panel-body">
+      <p class="hint">أول ورقة، أول صف عناوين. الأعمدة: الاسم (إلزامي)، الكود، النوع (خامة / منتج)، الوحدة، حد الطلب، سعر البيع، الرصيد، التكلفة.</p>
+      <input type="file" id="im-items-file" accept=".xlsx,.xls,.csv" style="max-width:340px">
+      <button class="btn primary" id="im-items-btn" style="margin-top:10px">استيراد الأصناف</button>
+      <p class="hint" id="im-items-res" style="margin-top:10px"></p>
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>استيراد العملاء من Excel</h3></div><div class="panel-body">
+      <p class="hint">الأعمدة: الاسم (إلزامي)، التليفون، العنوان، رصيد افتتاحي.</p>
+      <input type="file" id="im-cus-file" accept=".xlsx,.xls,.csv" style="max-width:340px">
+      <button class="btn primary" id="im-cus-btn" style="margin-top:10px">استيراد العملاء</button>
+      <p class="hint" id="im-cus-res" style="margin-top:10px"></p>
+    </div></div>`;
+
+  const send = (file, url, resEl) => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const b64 = String(reader.result).split(',')[1];
+      try {
+        const r = await api(url, { method: 'POST', body: { content: b64 } });
+        resEl.textContent = 'تمت إضافة ' + r.added + ' سطر، وتم تجاهل ' + (r.skipped || 0) + '.';
+        await refresh();
+      } catch (e) { resEl.textContent = e.message; }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  el('im-items-btn').onclick = () => {
+    const f = el('im-items-file').files[0];
+    if (!f) return toast('اختر ملفاً أولاً', true);
+    send(f, '/import/items', el('im-items-res'));
+  };
+  el('im-cus-btn').onclick = () => {
+    const f = el('im-cus-file').files[0];
+    if (!f) return toast('اختر ملفاً أولاً', true);
+    send(f, '/import/customers', el('im-cus-res'));
   };
 }
 

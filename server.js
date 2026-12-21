@@ -962,6 +962,7 @@ var require_biz = __commonJS({
       return adj;
     }
     module2.exports = {
+      r2,
       treasury,
       treasuryBalance,
       supplierBalance,
@@ -1773,6 +1774,222 @@ app.get("/api/health", (req, res) => {
   res.json({ ok: true, storage: dbm.isDb() ? "postgres" : "file", items: d().items.length, at: (/* @__PURE__ */ new Date()).toISOString() });
 });
 app.get("/api/audit", auth, (req, res) => res.json(d().audit.slice(0, 300)));
+app.get("/api/employees", auth, (req, res) => res.json(d().employees));
+app.post("/api/employees", auth, wrap((req, res) => {
+  const doc = d();
+  const b = req.body || {};
+  if (!b.name) throw new Error("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0645\u0648\u0638\u0641");
+  const e = {
+    id: dbm.newId(),
+    name: b.name,
+    phone: b.phone || "",
+    job: b.job || "",
+    startDate: b.startDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+    wageType: b.wageType === "monthly" ? "monthly" : "daily",
+    wage: Number(b.wage) || 0,
+    notes: b.notes || "",
+    active: true
+  };
+  doc.employees.push(e);
+  dbm.audit("employee.create", e.name);
+  dbm.save();
+  res.json(e);
+}));
+app.put("/api/employees/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const e = doc.employees.find((x) => x.id === req.params.id);
+  if (!e) throw new Error("\u0627\u0644\u0645\u0648\u0638\u0641 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  for (const k of ["name", "phone", "job", "startDate", "notes"]) if (req.body[k] !== void 0) e[k] = req.body[k];
+  if (req.body.wageType) e.wageType = req.body.wageType === "monthly" ? "monthly" : "daily";
+  if (req.body.wage !== void 0) e.wage = Number(req.body.wage) || 0;
+  if (req.body.active !== void 0) e.active = !!req.body.active;
+  dbm.save();
+  res.json(e);
+}));
+app.get("/api/attendance", auth, (req, res) => res.json(d().attendance));
+app.post("/api/attendance", auth, wrap((req, res) => {
+  const doc = d();
+  const b = req.body || {};
+  const emp = doc.employees.find((x) => x.id === b.employeeId);
+  if (!emp) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0645\u0648\u0638\u0641");
+  const date = b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const status = ["present", "absent", "leave", "half"].includes(b.status) ? b.status : "present";
+  const existing = doc.attendance.find((a) => a.employeeId === emp.id && a.date === date);
+  if (existing) {
+    existing.status = status;
+  } else doc.attendance.push({ id: dbm.newId(), employeeId: emp.id, employeeName: emp.name, date, status });
+  dbm.save();
+  res.json({ ok: true });
+}));
+app.get("/api/payrolls", auth, (req, res) => res.json(d().payrolls));
+app.post("/api/payrolls", auth, wrap((req, res) => {
+  const doc = d();
+  const b = req.body || {};
+  const emp = doc.employees.find((x) => x.id === b.employeeId);
+  if (!emp) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0645\u0648\u0638\u0641");
+  const days = Number(b.days) || 0;
+  const gross = emp.wageType === "daily" ? biz.r2(emp.wage * days) : biz.r2(emp.wage);
+  const bonuses = biz.r2(b.bonuses || 0);
+  const deductions = biz.r2(b.deductions || 0);
+  const advances = biz.r2(b.advances || 0);
+  const net = biz.r2(gross + bonuses - deductions - advances);
+  const paid = Math.min(biz.r2(b.paid || 0), Math.max(net, 0));
+  const p = {
+    id: dbm.newId(),
+    no: dbm.nextNumber("payroll"),
+    date: b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+    employeeId: emp.id,
+    employeeName: emp.name,
+    periodFrom: b.periodFrom || null,
+    periodTo: b.periodTo || null,
+    days,
+    wage: emp.wage,
+    wageType: emp.wageType,
+    gross,
+    bonuses,
+    deductions,
+    advances,
+    net,
+    paid,
+    remaining: biz.r2(net - paid),
+    notes: b.notes || ""
+  };
+  doc.payrolls.unshift(p);
+  if (paid > 0) biz.treasury({ date: p.date, dir: "out", amount: paid, reason: "\u062A\u0635\u0641\u064A\u0629 \u0623\u062C\u0648\u0631", party: emp.name, refType: "payroll", refId: p.id, refNo: p.no });
+  dbm.audit("payroll.create", emp.name + " " + net);
+  dbm.save();
+  res.json(p);
+}));
+app.get("/api/partners", auth, (req, res) => {
+  const doc = d();
+  res.json(doc.partners.map((p) => {
+    const moves = doc.partnerMoves.filter((m) => m.partnerId === p.id);
+    const capital = biz.r2(moves.filter((m) => m.type === "capital").reduce((a, m) => a + m.amount, 0));
+    const withdraw = biz.r2(moves.filter((m) => m.type === "withdraw").reduce((a, m) => a + m.amount, 0));
+    const distributed = biz.r2(moves.filter((m) => m.type === "distribution").reduce((a, m) => a + m.amount, 0));
+    return { ...p, capital, withdraw, distributed, balance: biz.r2(capital - withdraw - distributed) };
+  }));
+});
+app.post("/api/partners", auth, wrap((req, res) => {
+  const doc = d();
+  const b = req.body || {};
+  if (!b.name) throw new Error("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0634\u0631\u064A\u0643");
+  const p = { id: dbm.newId(), name: b.name, phone: b.phone || "", share: Number(b.share) || 0, notes: b.notes || "" };
+  doc.partners.push(p);
+  dbm.save();
+  res.json(p);
+}));
+app.put("/api/partners/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const p = doc.partners.find((x) => x.id === req.params.id);
+  if (!p) throw new Error("\u0627\u0644\u0634\u0631\u064A\u0643 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  for (const k of ["name", "phone", "notes"]) if (req.body[k] !== void 0) p[k] = req.body[k];
+  if (req.body.share !== void 0) p.share = Number(req.body.share) || 0;
+  dbm.save();
+  res.json(p);
+}));
+app.get("/api/partner-moves", auth, (req, res) => res.json(d().partnerMoves));
+app.post("/api/partner-moves", auth, wrap((req, res) => {
+  const doc = d();
+  const b = req.body || {};
+  const p = doc.partners.find((x) => x.id === b.partnerId);
+  if (!p) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0634\u0631\u064A\u0643");
+  const amount = biz.r2(b.amount);
+  if (!(amount > 0)) throw new Error("\u0623\u062F\u062E\u0644 \u0645\u0628\u0644\u063A\u0627\u064B \u0635\u062D\u064A\u062D\u0627\u064B");
+  const type = ["capital", "withdraw", "distribution"].includes(b.type) ? b.type : "capital";
+  const m = {
+    id: dbm.newId(),
+    date: b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+    partnerId: p.id,
+    partnerName: p.name,
+    type,
+    amount,
+    notes: b.notes || ""
+  };
+  doc.partnerMoves.unshift(m);
+  const reason = type === "capital" ? "\u0645\u0633\u0627\u0647\u0645\u0629 \u0634\u0631\u064A\u0643" : type === "withdraw" ? "\u0633\u062D\u0628 \u0634\u0631\u064A\u0643" : "\u062A\u0648\u0632\u064A\u0639 \u0623\u0631\u0628\u0627\u062D";
+  biz.treasury({ date: m.date, dir: type === "capital" ? "in" : "out", amount, reason, party: p.name, refType: "partner", refId: m.id });
+  dbm.save();
+  res.json(m);
+}));
+function sheetRows(content) {
+  const buf = Buffer.from(content, "base64");
+  const parsed = excel.firstSheetRows(buf);
+  if (!Array.isArray(parsed) || !parsed.length) throw new Error("\u0627\u0644\u0645\u0644\u0641 \u0641\u0627\u0636\u064A \u0623\u0648 \u063A\u064A\u0631 \u0645\u0642\u0631\u0648\u0621");
+  return parsed;
+}
+app.post("/api/import/items", auth, wrap((req, res) => {
+  const doc = d();
+  const rows = sheetRows((req.body || {}).content);
+  const out = { added: 0, skipped: 0, errors: [] };
+  for (const r of rows) {
+    const name = String(r["\u0627\u0644\u0627\u0633\u0645"] || r["name"] || r["\u0627\u0644\u0635\u0646\u0641"] || "").trim();
+    if (!name) {
+      out.skipped++;
+      continue;
+    }
+    if (doc.items.some((i) => i.name === name)) {
+      out.skipped++;
+      continue;
+    }
+    const kind = String(r["\u0627\u0644\u0646\u0648\u0639"] || r["kind"] || "").includes("\u0645\u0646\u062A\u062C") ? "finished" : "raw";
+    const item = {
+      id: dbm.newId(),
+      code: String(r["\u0627\u0644\u0643\u0648\u062F"] || ""),
+      name,
+      kind,
+      unit: String(r["\u0627\u0644\u0648\u062D\u062F\u0629"] || (kind === "finished" ? "\u0643\u0631\u062A\u0648\u0646\u0629" : "\u0643\u062C\u0645")),
+      minQty: Number(r["\u062D\u062F \u0627\u0644\u0637\u0644\u0628"] || 0) || 0,
+      salePrice: Number(r["\u0633\u0639\u0631 \u0627\u0644\u0628\u064A\u0639"] || 0) || 0,
+      qty: 0,
+      avgCost: 0,
+      stockValue: 0,
+      batches: [],
+      notes: "",
+      active: true
+    };
+    doc.items.push(item);
+    const q = Number(r["\u0627\u0644\u0631\u0635\u064A\u062F"] || r["\u0627\u0644\u0643\u0645\u064A\u0629"] || 0) || 0;
+    const c = Number(r["\u0627\u0644\u062A\u0643\u0644\u0641\u0629"] || 0) || 0;
+    if (q > 0) {
+      st.addBatch(item, { qty: q, unitPrice: c, date: (/* @__PURE__ */ new Date()).toISOString(), refType: "opening", refId: item.id, note: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F" });
+      st.movement({ itemId: item.id, kind: "adjust", qty: q, unitCost: c, refType: "opening", refId: item.id, note: "\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A \u0645\u0646 Excel" });
+    }
+    out.added++;
+  }
+  dbm.audit("import.items", out.added + " \u0635\u0646\u0641");
+  dbm.save();
+  res.json(out);
+}));
+app.post("/api/import/customers", auth, wrap((req, res) => {
+  const doc = d();
+  const rows = sheetRows((req.body || {}).content);
+  const out = { added: 0, skipped: 0 };
+  for (const r of rows) {
+    const name = String(r["\u0627\u0644\u0627\u0633\u0645"] || r["name"] || r["\u0627\u0644\u0639\u0645\u064A\u0644"] || "").trim();
+    if (!name) {
+      out.skipped++;
+      continue;
+    }
+    if (doc.customers.some((c) => c.name === name)) {
+      out.skipped++;
+      continue;
+    }
+    doc.customers.push({
+      id: dbm.newId(),
+      name,
+      phone: String(r["\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646"] || r["phone"] || ""),
+      address: String(r["\u0627\u0644\u0639\u0646\u0648\u0627\u0646"] || ""),
+      notes: "",
+      opening: Number(r["\u0631\u0635\u064A\u062F \u0627\u0641\u062A\u062A\u0627\u062D\u064A"] || r["\u0627\u0644\u0645\u062F\u064A\u0648\u0646\u064A\u0629"] || 0) || 0,
+      active: true
+    });
+    out.added++;
+  }
+  dbm.audit("import.customers", out.added + " \u0639\u0645\u064A\u0644");
+  dbm.save();
+  res.json(out);
+}));
 async function main() {
   await dbm.init();
   setInterval(() => {
