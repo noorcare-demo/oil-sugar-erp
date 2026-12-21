@@ -1101,6 +1101,7 @@ var require_biz = __commonJS({
       sale.customerId = customer.id;
       sale.customerName = customer.name;
       if (input.date) sale.date = new Date(input.date).toISOString();
+      if ("dueDate" in input) sale.dueDate = input.dueDate ? new Date(input.dueDate).toISOString() : null;
       if (input.method) sale.method = input.method;
       if ("notes" in input) sale.notes = input.notes || "";
       sale.discount = r2(input.discount || 0);
