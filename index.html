@@ -159,6 +159,13 @@ textarea { min-height: 64px; resize: vertical; }
   table { font-size: 11.5px; }
 }
 
+.att-table th, .att-table td { padding: 4px 6px; }
+.att-cell { border: 1px solid #e2e8ec; background: #fff; border-radius: 6px; width: 26px; height: 26px; font-size: 12px; cursor: pointer; }
+.att-cell.ok { background: #0f3d3e; color: #fff; border-color: #0f3d3e; }
+.att-cell.neg { background: #c0392b; color: #fff; border-color: #c0392b; }
+.att-cell.gold { background: #d4a017; color: #fff; border-color: #d4a017; }
+.att-cell.muted { background: #e2e8ec; color: #33414d; }
+
 </style>
 </head>
 <body>
@@ -311,6 +318,7 @@ const NAV = [
   { id: 'treasury', label: 'الخزينة', icon: '💵' },
   { id: 'expenses', label: 'المصروفات', icon: '🧾' },
   { id: 'employees', label: 'الموظفون والأجور', icon: '👷' },
+  { id: 'attendance', label: 'حضور الشهر', icon: '📅' },
   { id: 'partners', label: 'الشركاء', icon: '🤝' },
   { id: 'reports', label: 'التقارير', icon: '📊' },
   { id: 'import', label: 'استيراد من Excel', icon: '📥' },
@@ -343,7 +351,7 @@ async function refresh() {
   el('cost-method').textContent = S.settings.costingMethod === 'fifo' ? 'التقييم: FIFO' : 'التقييم: متوسط مرجح';
 }
 
-const TITLES = { followups: 'المتابعة والتنبيهات', returns: 'مرتجعات البيع', employees: 'الموظفون والأجور', partners: 'الشركاء', import: 'استيراد من Excel', dashboard: 'الرئيسية', purchases: 'المشتريات', suppliers: 'الموردون', raw: 'الخامات', stock: 'المخازن وحركة الأصناف', stocktake: 'الجرد والتسويات', production: 'أوامر الإنتاج', finished: 'المنتجات النهائية', recipes: 'وصفات الإنتاج', sales: 'المبيعات', customers: 'العملاء', treasury: 'الخزينة', expenses: 'المصروفات', reports: 'التقارير', settings: 'الإعدادات والنسخ الاحتياطي' };
+const TITLES = { attendance: 'حضور الشهر', followups: 'المتابعة والتنبيهات', returns: 'مرتجعات البيع', employees: 'الموظفون والأجور', partners: 'الشركاء', import: 'استيراد من Excel', dashboard: 'الرئيسية', purchases: 'المشتريات', suppliers: 'الموردون', raw: 'الخامات', stock: 'المخازن وحركة الأصناف', stocktake: 'الجرد والتسويات', production: 'أوامر الإنتاج', finished: 'المنتجات النهائية', recipes: 'وصفات الإنتاج', sales: 'المبيعات', customers: 'العملاء', treasury: 'الخزينة', expenses: 'المصروفات', reports: 'التقارير', settings: 'الإعدادات والنسخ الاحتياطي' };
 
 async function route() {
   const hash = location.hash.replace(/^#\/?/, '') || 'dashboard';
@@ -375,6 +383,7 @@ async function route() {
     if (path === 'followups') return await pageFollowups(view);
     if (path === 'returns') return await pageReturns(view);
     if (path === 'employees') return await pageEmployees(view);
+    if (path === 'attendance') return await pageAttendance(view);
     if (path === 'partners') return await pagePartners(view);
     if (path === 'import') return await pageImport(view);
     if (path === 'treasury') return pageTreasury(view);
@@ -2002,6 +2011,47 @@ function payrollModal(emp, att) {
 }
 
 /* ---------------------------------------------------------------- partners */
+async function pageAttendance(view) {
+  const month = sessionStorage.getItem('attMonth') || new Date().toISOString().slice(0, 7);
+  const d = await api('/attendance/month?month=' + month);
+  const label = { present: 'ح', absent: 'غ', leave: 'إ', half: 'ن' };
+  const cls = { present: 'ok', absent: 'neg', leave: 'muted', half: 'gold' };
+  const cycle = { present: 'absent', absent: 'leave', leave: 'half', half: '' };
+  const totals = {};
+  d.employees.forEach(e => {
+    let present = 0, absent = 0;
+    Object.values(d.map[e.id] || {}).forEach(v => { if (v === 'present') present++; if (v === 'absent') absent++; });
+    totals[e.id] = { present, absent };
+  });
+  view.innerHTML = `
+    <div class="panel no-print"><div class="panel-body inline-form">
+      <div class="field"><label>الشهر</label><input type="month" id="a-month" value="${month}"></div>
+      <button class="btn primary" id="a-go">عرض</button>
+      <span class="muted">اضغط على الخانة لتغيير الحالة: ${'ح'} حاضر → غ غائب → إ إجازة → ن نصف يوم</span>
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>حضور شهر ${month}</h3><div class="spacer"></div><a class="btn sm" href="#/employees">الموظفون والأجور</a></div>
+      <div class="panel-body p0" style="overflow-x:auto">
+        ${d.employees.length ? `<table class="att-table"><thead><tr><th>الموظف</th>${d.days.map(x => `<th class="num">${Number(x.slice(8))}</th>`).join('')}<th class="num">حاضر</th><th class="num">غائب</th></tr></thead><tbody>
+        ${d.employees.map(e => `<tr><td><strong>${esc(e.name)}</strong></td>
+          ${d.days.map(day => {
+            const st = (d.map[e.id] || {})[day] || '';
+            return `<td class="num"><button class="att-cell ${st ? cls[st] : ''}" data-emp="${e.id}" data-day="${day}" data-st="${st}">${st ? label[st] : '·'}</button></td>`;
+          }).join('')}
+          <td class="num pos">${totals[e.id].present}</td><td class="num neg">${totals[e.id].absent}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">أضف موظفين أولاً</div>'}
+      </div>
+    </div>`;
+  el('a-go').onclick = () => { sessionStorage.setItem('attMonth', el('a-month').value); route(); };
+  view.querySelectorAll('.att-cell').forEach(b => b.onclick = async () => {
+    const cur = b.dataset.st || '';
+    const next = cur ? (cycle[cur] || 'present') : 'present';
+    try {
+      await api('/attendance', { method: 'POST', body: { employeeId: b.dataset.emp, date: b.dataset.day, status: next || 'present' } });
+      route();
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
 async function pagePartners(view) {
   const partners = await api('/partners');
   const moves = await api('/partner-moves');
@@ -2014,7 +2064,7 @@ async function pagePartners(view) {
       <div class="card ${Math.abs(totalShare - 100) > 0.01 ? 'red' : ''}"><div class="k">مجموع النسب</div><div class="v">${fmt(totalShare)}%</div></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h3>حسابات الشركاء</h3><div class="spacer"></div><button class="btn primary" id="p-new">+ شريك</button></div>
+      <div class="panel-head"><h3>حسابات الشركاء</h3><div class="spacer"></div><button class="btn sm gold" id="p-dist">توزيع أرباح الفترة</button><button class="btn primary" id="p-new">+ شريك</button></div>
       <div class="panel-body p0">
         ${partners.length ? `<table><thead><tr><th>الشريك</th><th>النسبة</th><th>رأس المال والمساهمات</th><th>السحوبات</th><th>الأرباح الموزعة</th><th>الرصيد</th><th></th></tr></thead><tbody>
         ${partners.map(p => `<tr><td><strong>${esc(p.name)}</strong></td><td class="num">${fmt(p.share)}%</td>
@@ -2035,6 +2085,22 @@ async function pagePartners(view) {
       </div>
     </div>`;
   el('p-new').onclick = () => partnerModal();
+  el('p-dist').onclick = () => openModal('توزيع أرباح الفترة', `
+    <p class="muted">يحسب صافي ربح الفترة من المبيعات والتكلفة والمصروفات، ويوزّعه على الشركاء بنسبهم، ويسجّل حركة توزيع لكل شريك مع صرف من الخزينة.</p>
+    <div class="form-grid" style="margin-top:10px">
+      <div class="field"><label>من</label><input id="pd-from" type="date" value="${monthStart()}"></div>
+      <div class="field"><label>إلى</label><input id="pd-to" type="date" value="${today()}"></div>
+    </div>
+    <button class="btn primary wide" id="pd-go" style="margin-top:12px">احسب ووزّع</button>`, body => {
+    body.querySelector('#pd-go').onclick = async () => {
+      if (!confirm('سيتم تسجيل توزيع أرباح وصرف من الخزينة لكل شريك. متابعة؟')) return;
+      try {
+        const r = await api('/partners/distribute', { method: 'POST', body: { from: body.querySelector('#pd-from').value, to: body.querySelector('#pd-to').value } });
+        closeModal(); await refresh(); route();
+        toast('تم توزيع ربح ' + fmt(r.profit) + ' على ' + r.moves.length + ' شريك');
+      } catch (e) { toast(e.message, true); }
+    };
+  });
   view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => partnerModal(partners.find(p => p.id === b.dataset.edit)));
   view.querySelectorAll('[data-move]').forEach(b => b.onclick = () => partnerMoveModal(partners.find(p => p.id === b.dataset.move)));
 }

@@ -2106,6 +2106,21 @@ app.put("/api/employees/:id", auth, wrap((req, res) => {
   res.json(e);
 }));
 app.get("/api/attendance", auth, (req, res) => res.json(d().attendance));
+app.get("/api/attendance/month", auth, wrap((req, res) => {
+  const doc = d();
+  const month = req.query.month || (/* @__PURE__ */ new Date()).toISOString().slice(0, 7);
+  const [y, m] = month.split("-").map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const days = [];
+  for (let i = 1; i <= daysInMonth; i++) days.push(`${month}-${String(i).padStart(2, "0")}`);
+  const map = {};
+  for (const a of doc.attendance) {
+    if (!a.date || a.date.slice(0, 7) !== month) continue;
+    map[a.employeeId] = map[a.employeeId] || {};
+    map[a.employeeId][a.date] = a.status;
+  }
+  res.json({ month, days, employees: doc.employees.filter((e) => e.active !== false), map });
+}));
 app.post("/api/attendance", auth, wrap((req, res) => {
   const doc = d();
   const b = req.body || {};
@@ -2188,6 +2203,37 @@ app.put("/api/partners/:id", auth, wrap((req, res) => {
   res.json(p);
 }));
 app.get("/api/partner-moves", auth, (req, res) => res.json(d().partnerMoves));
+app.post("/api/partners/distribute", auth, wrap((req, res) => {
+  const doc = d();
+  const from = req.body.from || (/* @__PURE__ */ new Date()).toISOString().slice(0, 7) + "-01";
+  const to = req.body.to || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const partners = doc.partners.filter((x) => Number(x.share) > 0);
+  if (!partners.length) throw new Error("\u062D\u062F\u062F \u0646\u0633\u0628 \u0627\u0644\u0634\u0631\u0643\u0627\u0621 \u0623\u0648\u0644\u0627\u064B");
+  const dash = rep.dashboard(from, to);
+  const profit = biz.r2(dash.netProfit);
+  if (!(profit > 0)) throw new Error(`\u0644\u0627 \u064A\u0648\u062C\u062F \u0631\u0628\u062D \u0641\u064A \u0627\u0644\u0641\u062A\u0631\u0629 ${from} \u2192 ${to} (\u0635\u0627\u0641\u064A ${profit}). \u0631\u0627\u062C\u0639 \u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0648\u0627\u0644\u062E\u0633\u0627\u0626\u0631 \u0623\u0648\u0644\u0627\u064B.`);
+  const totalShare = partners.reduce((a, x) => a + Number(x.share), 0);
+  const moves = [];
+  for (const partner of partners) {
+    const amount = biz.r2(profit * Number(partner.share) / totalShare);
+    if (amount <= 0) continue;
+    const m = {
+      id: dbm.newId(),
+      date: to,
+      partnerId: partner.id,
+      partnerName: partner.name,
+      type: "distribution",
+      amount,
+      notes: `\u062A\u0648\u0632\u064A\u0639 \u0623\u0631\u0628\u0627\u062D ${from} \u2192 ${to} (\u0646\u0633\u0628\u0629 ${partner.share}%)`
+    };
+    doc.partnerMoves.unshift(m);
+    biz.treasury({ date: to, dir: "out", amount, reason: "\u062A\u0648\u0632\u064A\u0639 \u0623\u0631\u0628\u0627\u062D \u0634\u0631\u0643\u0627\u0621", party: partner.name, refType: "partner", refId: m.id });
+    moves.push(m);
+  }
+  dbm.audit("partner.distribute", `${from} \u2192 ${to} : \u0631\u0628\u062D ${profit} \u0639\u0644\u0649 ${moves.length} \u0634\u0631\u064A\u0643`);
+  dbm.save();
+  res.json({ profit, from, to, moves });
+}));
 app.post("/api/partner-moves", auth, wrap((req, res) => {
   const doc = d();
   const b = req.body || {};
