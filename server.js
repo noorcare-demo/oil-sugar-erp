@@ -1634,13 +1634,13 @@ app.post("/api/production", auth, wrap((req, res) => {
 }));
 app.get("/api/sales", auth, (req, res) => res.json(d().sales));
 app.post("/api/sales", auth, wrap((req, res) => res.json(biz.createSale(req.body || {}))));
+app.get("/api/sales/returns", auth, (req, res) => res.json(d().saleReturns));
+app.post("/api/sales/returns", auth, wrap((req, res) => res.json(biz.createSaleReturn(req.body || {}))));
 app.get("/api/sales/:id", auth, wrap((req, res) => {
   const s = d().sales.find((x) => x.id === req.params.id);
   if (!s) throw new Error("\u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
   res.json(s);
 }));
-app.post("/api/sales/returns", auth, wrap((req, res) => res.json(biz.createSaleReturn(req.body || {}))));
-app.get("/api/sales/returns", auth, (req, res) => res.json(d().saleReturns));
 app.get("/api/payments", auth, (req, res) => res.json(d().payments));
 app.post("/api/payments", auth, wrap((req, res) => res.json(biz.createPayment(req.body || {}))));
 app.get("/api/expenses", auth, (req, res) => res.json(d().expenses));

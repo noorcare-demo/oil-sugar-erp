@@ -344,8 +344,11 @@ async function route() {
   document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('on', a.dataset.route === path));
   el('sidebar').classList.remove('open');
   el('page-title').textContent = TITLES[path] || '';
-  const view = el('view');
+  const oldView = el('view');
+  const view = oldView.cloneNode(false);
+  view.id = 'view';
   view.innerHTML = '<div class="empty">جارٍ التحميل…</div>';
+  oldView.replaceWith(view);
   try {
     if (path === 'dashboard') return pageDashboard(view);
     if (path === 'purchases') return arg === 'new' ? pagePurchaseForm(view) : pagePurchases(view);
@@ -358,10 +361,10 @@ async function route() {
     if (path === 'stocktake') return pageStocktake(view);
     if (path === 'sales') return arg === 'new' ? pageSaleForm(view) : pageSales(view);
     if (path === 'customers') return arg ? pageCustomerStatement(view, arg) : pageCustomers(view);
-    if (path === 'returns') return pageReturns(view);
-    if (path === 'employees') return pageEmployees(view);
-    if (path === 'partners') return pagePartners(view);
-    if (path === 'import') return pageImport(view);
+    if (path === 'returns') return await pageReturns(view);
+    if (path === 'employees') return await pageEmployees(view);
+    if (path === 'partners') return await pagePartners(view);
+    if (path === 'import') return await pageImport(view);
     if (path === 'treasury') return pageTreasury(view);
     if (path === 'expenses') return pageExpenses(view);
     if (path === 'reports') return pageReports(view, arg);
