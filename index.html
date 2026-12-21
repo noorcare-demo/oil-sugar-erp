@@ -198,6 +198,7 @@ textarea { min-height: 64px; resize: vertical; }
       <button class="btn ghost sm only-mobile" id="menu-btn">☰</button>
       <h2 id="page-title">الرئيسية</h2>
       <div class="spacer"></div>
+      <input id="global-search" placeholder="بحث في كل النظام… (Enter)" style="max-width:260px">
       <span class="pill" id="cost-method"></span>
       <button class="btn ghost sm" id="logout-btn">خروج</button>
     </header>
@@ -302,6 +303,7 @@ const NAV = [
   { id: 'sales', label: 'المبيعات', icon: '⭱' },
   { id: 'returns', label: 'مرتجعات البيع', icon: '↩' },
   { id: 'customers', label: 'العملاء', icon: '👥' },
+  { id: 'followups', label: 'المتابعة والتنبيهات', icon: '🔔' },
   { grp: 'الحسابات' },
   { id: 'treasury', label: 'الخزينة', icon: '💵' },
   { id: 'expenses', label: 'المصروفات', icon: '🧾' },
@@ -327,6 +329,8 @@ async function start() {
   route();
   window.addEventListener('hashchange', route);
   el('menu-btn').onclick = () => el('sidebar').classList.toggle('open');
+  const gs = el('global-search');
+  if (gs) gs.onkeydown = e => { if (e.key === 'Enter') runSearch(gs.value); };
 }
 
 async function refresh() {
@@ -336,7 +340,7 @@ async function refresh() {
   el('cost-method').textContent = S.settings.costingMethod === 'fifo' ? 'التقييم: FIFO' : 'التقييم: متوسط مرجح';
 }
 
-const TITLES = { returns: 'مرتجعات البيع', employees: 'الموظفون والأجور', partners: 'الشركاء', import: 'استيراد من Excel', dashboard: 'الرئيسية', purchases: 'المشتريات', suppliers: 'الموردون', raw: 'الخامات', stock: 'المخازن وحركة الأصناف', stocktake: 'الجرد والتسويات', production: 'أوامر الإنتاج', finished: 'المنتجات النهائية', recipes: 'وصفات الإنتاج', sales: 'المبيعات', customers: 'العملاء', treasury: 'الخزينة', expenses: 'المصروفات', reports: 'التقارير', settings: 'الإعدادات والنسخ الاحتياطي' };
+const TITLES = { followups: 'المتابعة والتنبيهات', returns: 'مرتجعات البيع', employees: 'الموظفون والأجور', partners: 'الشركاء', import: 'استيراد من Excel', dashboard: 'الرئيسية', purchases: 'المشتريات', suppliers: 'الموردون', raw: 'الخامات', stock: 'المخازن وحركة الأصناف', stocktake: 'الجرد والتسويات', production: 'أوامر الإنتاج', finished: 'المنتجات النهائية', recipes: 'وصفات الإنتاج', sales: 'المبيعات', customers: 'العملاء', treasury: 'الخزينة', expenses: 'المصروفات', reports: 'التقارير', settings: 'الإعدادات والنسخ الاحتياطي' };
 
 async function route() {
   const hash = location.hash.replace(/^#\/?/, '') || 'dashboard';
@@ -361,6 +365,7 @@ async function route() {
     if (path === 'stocktake') return pageStocktake(view);
     if (path === 'sales') return arg === 'new' ? pageSaleForm(view) : pageSales(view);
     if (path === 'customers') return arg ? pageCustomerStatement(view, arg) : pageCustomers(view);
+    if (path === 'followups') return await pageFollowups(view);
     if (path === 'returns') return await pageReturns(view);
     if (path === 'employees') return await pageEmployees(view);
     if (path === 'partners') return await pagePartners(view);
@@ -1589,7 +1594,17 @@ async function pageSettings(view) {
         <div class="field"><label>كلمة المرور الجديدة</label><input id="pw-new" type="password"></div>
       </div>
       <button class="btn" id="pw-save" style="margin-top:12px">تغيير كلمة المرور</button>
-    </div></div>`;
+    </div></div>
+
+    <div class="panel"><div class="panel-head"><h3>سجل العمليات</h3><div class="spacer"></div><span class="muted">آخر ١٠٠ عملية</span></div>
+      <div class="panel-body p0" id="audit-body"><div class="empty">جارٍ التحميل…</div></div></div>`;
+  api('/audit').then(rows => {
+    const b = el('audit-body');
+    if (!b) return;
+    b.innerHTML = rows.length ? `<table><thead><tr><th>الوقت</th><th>العملية</th><th>التفاصيل</th></tr></thead><tbody>
+      ${rows.slice(0, 100).map(a => `<tr><td class="muted">${(a.ts || '').slice(0, 16).replace('T', ' ')}</td><td>${esc(a.action)}</td><td class="muted">${esc(a.details || '')}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="empty">لا توجد عمليات مسجلة</div>';
+  }).catch(() => {});
 
   el('st-save').onclick = async () => {
     try {
@@ -1941,6 +1956,81 @@ async function pageImport(view) {
     if (!f) return toast('اختر ملفاً أولاً', true);
     send(f, '/import/customers', el('im-cus-res'));
   };
+}
+
+
+/* ---------------------------------------------------------------- follow-ups */
+async function pageFollowups(view) {
+  const data = await api('/followups');
+  const open = data.list.filter(f => f.state !== 'done');
+  const todayDue = open.filter(f => f.due === data.today);
+  const overdue = open.filter(f => f.overdue);
+  const states = [['todo', 'مطلوب التواصل'], ['contacted', 'تم التواصل'], ['no_answer', 'لم يتم الرد'], ['postponed', 'تأجيل'], ['done', 'تم']];
+  const label = s => (states.find(x => x[0] === s) || ['', s])[1];
+  view.innerHTML = `
+    <div class="cards">
+      <div class="card red"><div class="k">متأخرة</div><div class="v">${overdue.length}</div></div>
+      <div class="card gold"><div class="k">مستحقة اليوم</div><div class="v">${todayDue.length}</div></div>
+      <div class="card"><div class="k">متابعات مفتوحة</div><div class="v">${open.length}</div></div>
+      <div class="card"><div class="k">عملاء لم يشتروا منذ ٣٠ يوماً</div><div class="v">${data.idle.length}</div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><h3>متابعة جديدة</h3></div><div class="panel-body">
+      <div class="form-grid">
+        <div class="field"><label>العميل</label><select id="f-cus">${S.customers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+        <div class="field"><label>تاريخ المتابعة</label><input type="date" id="f-date" value="${today()}"></div>
+        <div class="field"><label>ملاحظة</label><input id="f-note" placeholder="مثال: كلمه بخصوص طلب جديد"></div>
+      </div>
+      <button class="btn primary" id="f-save" style="margin-top:12px">إضافة متابعة</button>
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>المتابعات</h3></div><div class="panel-body p0">
+      ${data.list.length ? `<table><thead><tr><th>التاريخ</th><th>العميل</th><th>ملاحظة</th><th>الحالة</th><th></th></tr></thead><tbody>
+      ${data.list.map(f => `<tr><td class="${f.overdue ? 'neg' : ''}">${f.due}${f.overdue ? ' ⚠' : ''}</td><td>${esc(f.customerName)}</td>
+        <td class="muted">${esc(f.note || '')}</td>
+        <td><select class="fu-state" data-id="${f.id}">${states.map(x => `<option value="${x[0]}" ${x[0] === f.state ? 'selected' : ''}>${x[1]}</option>`).join('')}</select></td>
+        <td><button class="btn sm danger" data-del="${f.id}">حذف</button></td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">لا توجد متابعات</div>'}
+    </div></div>
+    <div class="panel"><div class="panel-head"><h3>عملاء لم يشتروا منذ فترة</h3></div><div class="panel-body p0">
+      ${data.idle.length ? `<table><thead><tr><th>العميل</th><th>التليفون</th><th>آخر شراء</th><th>عدد الأيام</th><th></th></tr></thead><tbody>
+      ${data.idle.map(c => `<tr><td>${esc(c.name)}</td><td class="num">${esc(c.phone || '-')}</td><td>${c.lastPurchase ? dt(c.lastPurchase) : 'لم يشترِ بعد'}</td>
+        <td class="num">${c.days === null ? '-' : c.days}</td>
+        <td><button class="btn sm" data-quick="${c.id}">متابعة</button></td></tr>`).join('')}
+      </tbody></table>` : '<div class="empty">كل العملاء اشتروا حديثاً</div>'}
+    </div></div>`;
+  el('f-save').onclick = async () => {
+    try {
+      await api('/followups', { method: 'POST', body: { customerId: el('f-cus').value, dueDate: el('f-date').value, notes: el('f-note').value } });
+      toast('تمت الإضافة'); route();
+    } catch (e) { toast(e.message, true); }
+  };
+  view.querySelectorAll('.fu-state').forEach(sel => sel.onchange = async () => {
+    try { await api('/followups/' + sel.dataset.id, { method: 'PUT', body: { state: sel.value } }); toast('تم التحديث'); route(); }
+    catch (e) { toast(e.message, true); }
+  });
+  view.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('حذف المتابعة؟')) return;
+    try { await api('/followups/' + b.dataset.del, { method: 'DELETE' }); route(); } catch (e) { toast(e.message, true); }
+  });
+  view.querySelectorAll('[data-quick]').forEach(b => b.onclick = async () => {
+    el('f-cus').value = b.dataset.quick;
+    el('f-note').focus();
+  });
+}
+
+/* ---------------------------------------------------------------- global search */
+async function runSearch(q) {
+  if (!q || q.trim().length < 2) return;
+  const r = await api('/search?q=' + encodeURIComponent(q.trim()));
+  const block = (title, items, render) => items.length ? `<div class="section-title">${title}</div><table><tbody>${items.map(render).join('')}</tbody></table>` : '';
+  openModal('نتائج البحث: ' + q, `
+    ${block('العملاء', r.customers || [], c => `<tr><td>${esc(c.name)}</td><td class="muted">${esc(c.phone || '')}</td><td><a class="btn sm" href="#/customers/${c.id}" onclick="document.getElementById('modal').classList.add('hidden')">فتح</a></td></tr>`)}
+    ${block('الموردون', r.suppliers || [], c => `<tr><td>${esc(c.name)}</td><td></td><td><a class="btn sm" href="#/suppliers/${c.id}" onclick="document.getElementById('modal').classList.add('hidden')">فتح</a></td></tr>`)}
+    ${block('الأصناف', r.items || [], i => `<tr><td>${esc(i.name)}</td><td class="muted">${i.kind === 'raw' ? 'خامة' : 'منتج'}</td><td><a class="btn sm" href="#/stock/${i.id}" onclick="document.getElementById('modal').classList.add('hidden')">حركته</a></td></tr>`)}
+    ${block('فواتير بيع', r.sales || [], s => `<tr><td class="num">${esc(s.no)}</td><td>${esc(s.name)}</td><td class="muted">${dt(s.date)}</td><td><a class="btn sm" href="#/sales" onclick="document.getElementById('modal').classList.add('hidden')">القائمة</a></td></tr>`)}
+    ${block('فواتير شراء', r.purchases || [], s => `<tr><td class="num">${esc(s.no)}</td><td>${esc(s.name)}</td><td class="muted">${dt(s.date)}</td><td><a class="btn sm" href="#/purchases" onclick="document.getElementById('modal').classList.add('hidden')">القائمة</a></td></tr>`)}
+    ${block('أوامر إنتاج', r.production || [], s => `<tr><td class="num">${esc(s.no)}</td><td>${esc(s.name)}</td><td class="muted">${dt(s.date)}</td><td><a class="btn sm" href="#/production/${s.id}" onclick="document.getElementById('modal').classList.add('hidden')">فتح</a></td></tr>`)}
+    ${(!r.customers?.length && !r.suppliers?.length && !r.items?.length && !r.sales?.length && !r.purchases?.length && !r.production?.length) ? '<div class="empty">لا نتائج</div>' : ''}
+  `);
 }
 
 boot();

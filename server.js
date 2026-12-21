@@ -1986,6 +1986,65 @@ app.post("/api/import/customers", auth, wrap((req, res) => {
   dbm.save();
   res.json(out);
 }));
+app.get("/api/followups", auth, (req, res) => {
+  const doc = d();
+  const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const list = doc.followups.map((f) => ({ ...f, due: f.dueDate ? f.dueDate.slice(0, 10) : "", overdue: !!(f.dueDate && f.dueDate.slice(0, 10) < todayStr && f.state !== "done") }));
+  const idle = doc.customers.map((c) => {
+    const sales = doc.sales.filter((s) => s.customerId === c.id);
+    const last = sales.map((s) => s.date).sort().pop();
+    const days = last ? Math.floor((Date.now() - new Date(last).getTime()) / 864e5) : null;
+    return { id: c.id, name: c.name, phone: c.phone || "", lastPurchase: last || null, days };
+  }).filter((x) => x.days === null || x.days >= 30).sort((a, b) => (b.days || 999) - (a.days || 999));
+  res.json({ list, idle, today: todayStr });
+});
+app.post("/api/followups", auth, wrap((req, res) => {
+  const doc = d();
+  const b = req.body || {};
+  const c = doc.customers.find((x) => x.id === b.customerId);
+  if (!c) throw new Error("\u0627\u062E\u062A\u0631 \u0627\u0644\u0639\u0645\u064A\u0644");
+  const f = {
+    id: dbm.newId(),
+    customerId: c.id,
+    customerName: c.name,
+    dueDate: b.dueDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+    state: b.state || "todo",
+    note: b.notes || b.note || "",
+    createdAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  doc.followups.unshift(f);
+  dbm.save();
+  res.json(f);
+}));
+app.put("/api/followups/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const f = doc.followups.find((x) => x.id === req.params.id);
+  if (!f) throw new Error("\u0627\u0644\u0645\u062A\u0627\u0628\u0639\u0629 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F\u0629");
+  for (const k of ["dueDate", "state", "note"]) if (req.body[k] !== void 0) f[k] = req.body[k];
+  dbm.save();
+  res.json(f);
+}));
+app.delete("/api/followups/:id", auth, wrap((req, res) => {
+  const doc = d();
+  doc.followups = doc.followups.filter((x) => x.id !== req.params.id);
+  dbm.save();
+  res.json({ ok: true });
+}));
+app.get("/api/search", auth, wrap((req, res) => {
+  const doc = d();
+  const q = String(req.query.q || "").trim().toLowerCase();
+  if (q.length < 2) return res.json({ empty: true });
+  const hit = (v) => String(v || "").toLowerCase().includes(q);
+  res.json({
+    customers: doc.customers.filter((c) => hit(c.name) || hit(c.phone)).slice(0, 6).map((c) => ({ id: c.id, name: c.name, phone: c.phone })),
+    suppliers: doc.suppliers.filter((c) => hit(c.name) || hit(c.phone)).slice(0, 6).map((c) => ({ id: c.id, name: c.name })),
+    items: doc.items.filter((i) => hit(i.name) || hit(i.code)).slice(0, 6).map((i) => ({ id: i.id, name: i.name, kind: i.kind })),
+    sales: doc.sales.filter((s) => hit(s.no) || hit(s.customerName)).slice(0, 6).map((s) => ({ id: s.id, no: s.no, name: s.customerName, total: s.total, date: s.date })),
+    purchases: doc.purchases.filter((s) => hit(s.no) || hit(s.supplierName)).slice(0, 6).map((s) => ({ id: s.id, no: s.no, name: s.supplierName, total: s.total, date: s.date })),
+    production: doc.production.filter((s) => hit(s.no) || hit(s.productName)).slice(0, 6).map((s) => ({ id: s.id, no: s.no, name: s.productName, date: s.date })),
+    movements: doc.movements.filter((m) => hit(m.itemName) && hit(m.refNo || m.itemName)).slice(0, 6).map((m) => ({ itemId: m.itemId, name: m.itemName, date: m.date, qty: m.qty }))
+  });
+}));
 async function main() {
   await dbm.init();
   setInterval(() => {
