@@ -768,7 +768,7 @@ async function pageSupplierStatement(view, id) {
   view.innerHTML = `
     <div class="panel">
       <div class="panel-head"><h3>كشف حساب: ${esc(st.party.name)}</h3><div class="spacer"></div>
-        <button class="btn sm" id="s-pay">تسجيل سداد</button><button class="btn sm" id="s-print">طباعة</button><a class="btn sm" href="#/suppliers">رجوع</a></div>
+        <button class="btn sm" id="s-pay">تسجيل سداد</button><button class="btn sm" id="s-print">طباعة</button><button class="btn sm" id="s-xls">تصدير Excel</button><a class="btn sm" href="#/suppliers">رجوع</a></div>
       <div class="panel-body p0" id="s-body">
         <div class="print-head"><h1>${esc(S.settings.companyName || '')}</h1><p>كشف حساب مورد: ${esc(st.party.name)}</p></div>
         <table><thead><tr><th>التاريخ</th><th>البيان</th><th>المستند</th><th>مدفوع</th><th>مستحق</th><th>الرصيد</th></tr></thead><tbody>
@@ -778,6 +778,7 @@ async function pageSupplierStatement(view, id) {
       </div>
     </div>`;
   el('s-print').onclick = () => printBlock('كشف حساب مورد', el('s-body').innerHTML);
+  el('s-xls').onclick = () => { location.href = '/api/export/statement/supplier/' + st.party.id; };
   el('s-pay').onclick = () => paymentModal('supplier', st.party);
 }
 
@@ -897,7 +898,8 @@ function itemModal(kind, item) {
       <div class="field"><label>وحدة القياس</label><input id="i-unit" value="${item ? esc(item.unit || '') : (isRaw ? 'كجم' : 'كرتونة')}"></div>
       ${isRaw
         ? `<div class="field"><label>حد الطلب (تنبيه عند الوصول)</label><input id="i-min" type="number" step="any" value="${item ? item.minQty || 0 : 0}"></div>`
-        : `<div class="field"><label>سعر البيع</label><input id="i-price" type="number" step="any" value="${item ? item.salePrice || 0 : 0}"></div>`}
+        : `<div class="field"><label>سعر البيع (للكرتونة)</label><input id="i-price" type="number" step="any" value="${item ? item.salePrice || 0 : 0}"></div>
+           <div class="field"><label>عدد العبوات في الكرتونة</label><input id="i-percarton" type="number" step="any" value="${item ? item.unitsPerCarton || 0 : 0}" placeholder="مثال: 12"></div>`}
     </div>
     ${isNew ? `<div class="section-title">رصيد افتتاحي (اختياري)</div>
       <div class="form-grid">
@@ -912,6 +914,7 @@ function itemModal(kind, item) {
         unit: body.querySelector('#i-unit').value, kind,
         minQty: isRaw ? Number(body.querySelector('#i-min').value) || 0 : 0,
         salePrice: isRaw ? 0 : Number(body.querySelector('#i-price').value) || 0,
+        unitsPerCarton: isRaw ? 0 : Number(body.querySelector('#i-percarton').value) || 0,
         notes: body.querySelector('#i-notes').value
       };
       if (isNew) { data.openingQty = Number(body.querySelector('#i-openqty').value) || 0; data.openingCost = Number(body.querySelector('#i-opencost').value) || 0; }
@@ -1399,7 +1402,8 @@ async function pageSaleForm(view, editId) {
   function addLine() {
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td><select class="x-item">${prods.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></td>
+      <td><select class="x-item">${prods.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+        <select class="x-unit" style="margin-top:4px"><option value="carton">بالكرتونة</option><option value="unit">بالعبوة</option></select></td>
       <td><input class="x-qty" type="number" step="any" value="1"></td>
       <td><input class="x-price" type="number" step="any" value="0"></td>
       <td><input class="x-disc" type="number" step="any" value="0"></td>
@@ -1409,14 +1413,30 @@ async function pageSaleForm(view, editId) {
     body.appendChild(tr);
     const upd = () => {
       const p = prods.find(x => x.id === tr.querySelector('.x-item').value);
-      if (p && Number(tr.querySelector('.x-price').value) === 0) tr.querySelector('.x-price').value = p.salePrice || 0;
+      const perCarton = p ? Number(p.unitsPerCarton) || 0 : 0;
+      const byUnit = tr.querySelector('.x-unit').value === 'unit' && perCarton > 0;
       const q = Number(tr.querySelector('.x-qty').value) || 0;
       const pr = Number(tr.querySelector('.x-price').value) || 0;
       const d = Number(tr.querySelector('.x-disc').value) || 0;
       tr.querySelector('.x-total').textContent = fmt(q * pr - d);
-      tr.querySelector('.x-cost').textContent = p ? fmt(q * (p.avgCost || 0)) : 0;
+      const unitCost = p ? (byUnit ? (p.avgCost || 0) / perCarton : (p.avgCost || 0)) : 0;
+      tr.querySelector('.x-cost').textContent = fmt(q * unitCost);
       totals();
     };
+    tr.querySelector('.x-item').addEventListener('change', () => {
+      const p = prods.find(x => x.id === tr.querySelector('.x-item').value);
+      const perCarton = p ? Number(p.unitsPerCarton) || 0 : 0;
+      const byUnit = tr.querySelector('.x-unit').value === 'unit' && perCarton > 0;
+      if (p) tr.querySelector('.x-price').value = byUnit && perCarton ? Math.round((p.salePrice || 0) / perCarton * 100) / 100 : (p.salePrice || 0);
+      upd();
+    });
+    tr.querySelector('.x-unit').addEventListener('change', () => {
+      const p = prods.find(x => x.id === tr.querySelector('.x-item').value);
+      const perCarton = p ? Number(p.unitsPerCarton) || 0 : 0;
+      const byUnit = tr.querySelector('.x-unit').value === 'unit' && perCarton > 0;
+      if (p) tr.querySelector('.x-price').value = byUnit && perCarton ? Math.round((p.salePrice || 0) / perCarton * 100) / 100 : (p.salePrice || 0);
+      upd();
+    });
     tr.querySelectorAll('input,select').forEach(x => x.oninput = upd);
     tr.querySelector('.x-del').onclick = () => { tr.remove(); totals(); };
     upd();
@@ -1429,7 +1449,11 @@ async function pageSaleForm(view, editId) {
       const pr = Number(tr.querySelector('.x-price').value) || 0;
       const d = Number(tr.querySelector('.x-disc').value) || 0;
       gross += q * pr - d;
-      if (p) cost += q * (p.avgCost || 0);
+      if (p) {
+        const perCarton = Number(p.unitsPerCarton) || 0;
+        const byUnit = tr.querySelector('.x-unit') && tr.querySelector('.x-unit').value === 'unit' && perCarton > 0;
+        cost += q * (byUnit ? (p.avgCost || 0) / perCarton : (p.avgCost || 0));
+      }
     });
     const total = gross - (Number(el('s-discount').value) || 0);
     const paid = Number(el('s-paid').value) || 0;
@@ -1469,6 +1493,7 @@ async function pageSaleForm(view, editId) {
       addLine();
       const tr = body.lastElementChild;
       tr.querySelector('.x-item').value = l.itemId;
+      if (tr.querySelector('.x-unit')) tr.querySelector('.x-unit').value = l.saleUnit || 'carton';
       tr.querySelector('.x-qty').value = l.qty;
       tr.querySelector('.x-price').value = l.unitPrice;
       tr.querySelector('.x-disc').value = l.discount || 0;
@@ -1485,6 +1510,7 @@ async function pageSaleForm(view, editId) {
       itemId: tr.querySelector('.x-item').value,
       qty: Number(tr.querySelector('.x-qty').value),
       unitPrice: Number(tr.querySelector('.x-price').value),
+      saleUnit: tr.querySelector('.x-unit') ? tr.querySelector('.x-unit').value : 'carton',
       discount: Number(tr.querySelector('.x-disc').value) || 0
     })).filter(l => l.itemId && l.qty > 0);
     if (!lines.length) return toast('أضف صنفاً واحداً على الأقل', true);
@@ -1508,15 +1534,16 @@ async function pageCustomers(view) {
   const rows = await Promise.all(S.customers.map(async c => {
     const st = await api('/statements/customer/' + c.id);
     const sold = st.rows.filter(r => r.type === 'فاتورة بيع').reduce((a, r) => a + r.debit, 0);
-    return { c, bal: st.balance, sold };
+    return { c, bal: st.balance, sold, lastPayment: st.lastPayment };
   }));
   view.innerHTML = `
     <div class="panel">
       <div class="panel-head"><h3>العملاء</h3><div class="spacer"></div><button class="btn primary" id="add-cus">+ عميل جديد</button></div>
       <div class="panel-body p0">
-        ${rows.length ? `<table><thead><tr><th>العميل</th><th>التليفون</th><th>إجمالي المشتريات</th><th>المديونية</th><th></th></tr></thead><tbody>
-        ${rows.map(({ c, bal, sold }) => `<tr><td>${esc(c.name)}</td><td class="num">${esc(c.phone || '-')}</td>
+        ${rows.length ? `<table><thead><tr><th>العميل</th><th>التليفون</th><th>إجمالي المشتريات</th><th>المديونية</th><th>آخر سداد</th><th></th></tr></thead><tbody>
+        ${rows.map(({ c, bal, sold, lastPayment }) => `<tr><td>${esc(c.name)}</td><td class="num">${esc(c.phone || '-')}</td>
           <td class="num">${money(sold)}</td><td class="num ${bal > 0 ? 'neg' : ''}">${money(bal)}</td>
+          <td class="muted">${lastPayment ? dt(lastPayment) : 'لم يسدد'}</td>
           <td><a class="btn sm" href="#/customers/${c.id}">كشف الحساب</a></td></tr>`).join('')}
         </tbody></table>` : '<div class="empty">لا يوجد عملاء بعد</div>'}
       </div>
@@ -1550,7 +1577,7 @@ async function pageCustomerStatement(view, id) {
   view.innerHTML = `
     <div class="panel">
       <div class="panel-head"><h3>كشف حساب: ${esc(st.party.name)}</h3><div class="spacer"></div>
-        <button class="btn sm" id="c-pay">تسجيل تحصيل</button><button class="btn sm" id="c-print">طباعة</button><a class="btn sm" href="#/customers">رجوع</a></div>
+        <button class="btn sm" id="c-pay">تسجيل تحصيل</button><button class="btn sm" id="c-print">طباعة</button><button class="btn sm" id="c-xls">تصدير Excel</button><a class="btn sm" href="#/customers">رجوع</a></div>
       <div class="panel-body p0" id="c-body">
         <div class="print-head"><h1>${esc(S.settings.companyName || '')}</h1><p>كشف حساب عميل: ${esc(st.party.name)}</p></div>
         <table><thead><tr><th>التاريخ</th><th>البيان</th><th>المستند</th><th>مدين</th><th>دائن</th><th>الرصيد</th></tr></thead><tbody>
@@ -1560,6 +1587,7 @@ async function pageCustomerStatement(view, id) {
       </div>
     </div>`;
   el('c-print').onclick = () => printBlock('كشف حساب عميل', el('c-body').innerHTML);
+  el('c-xls').onclick = () => { location.href = '/api/export/statement/customer/' + st.party.id; };
   el('c-pay').onclick = () => paymentModal('customer', st.party);
 }
 
