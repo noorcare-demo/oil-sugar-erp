@@ -538,7 +538,7 @@ async function pagePurchases(view) {
     <div class="panel">
       <div class="panel-head"><h3>فواتير الشراء</h3><div class="spacer"></div><button class="btn sm" id="p-ret">مرتجع مشتريات</button><a class="btn primary" href="#/purchases/new">+ فاتورة شراء</a></div>
       <div class="panel-body p0">
-        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المورد</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>
+        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المورد</th><th class="hide-sm">الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>
         ${list.map(p => `<tr>
           <td>${dt(p.date)}</td><td class="num">${esc(p.no)}</td><td>${esc(p.supplierName)}</td>
           <td class="muted hide-sm">${p.lines.map(l => esc(l.itemName)).join('، ')}</td>
@@ -1367,7 +1367,7 @@ async function pageSales(view) {
     <div class="panel">
       <div class="panel-head"><h3>فواتير البيع</h3><div class="spacer"></div><a class="btn primary" href="#/sales/new">+ فاتورة بيع</a></div>
       <div class="panel-body p0">
-        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>العميل</th><th>الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الربح</th><th></th></tr></thead><tbody>
+        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>العميل</th><th class="hide-sm">الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الربح</th><th></th></tr></thead><tbody>
         ${list.map(s => `<tr><td>${dt(s.date)}</td><td class="num">${esc(s.no)}</td><td>${esc(s.customerName)}</td>
           <td class="muted hide-sm">${s.lines.map(l => esc(l.itemName) + ' × ' + fmt(l.qty)).join('، ')}</td>
           <td class="num">${money(s.total)}</td><td class="num">${money(s.paid)}</td>
@@ -1857,7 +1857,7 @@ async function pageReturns(view) {
     <div class="panel">
       <div class="panel-head"><h3>مرتجعات البيع</h3><div class="spacer"></div><button class="btn primary" id="r-new">+ مرتجع جديد</button></div>
       <div class="panel-body p0">
-        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>المستند</th><th>الفاتورة</th><th>العميل</th><th>الأصناف</th><th>القيمة</th><th>المردود نقداً</th></tr></thead><tbody>
+        ${list.length ? `<table><thead><tr><th>التاريخ</th><th>المستند</th><th>الفاتورة</th><th>العميل</th><th class="hide-sm">الأصناف</th><th>القيمة</th><th>المردود نقداً</th></tr></thead><tbody>
         ${list.map(r => `<tr><td>${dt(r.date)}</td><td class="num">${esc(r.no)}</td><td class="num">${esc(r.saleNo)}</td><td>${esc(r.customerName)}</td>
           <td class="muted">${r.lines.map(l => esc(l.itemName) + ' × ' + fmt(l.qty)).join('، ')}</td>
           <td class="num">${money(r.total)}</td><td class="num">${money(r.refund)}</td></tr>`).join('')}
