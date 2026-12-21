@@ -1439,6 +1439,7 @@ async function pageSaleForm(view, editId) {
     });
     tr.querySelectorAll('input,select').forEach(x => x.oninput = upd);
     tr.querySelector('.x-del').onclick = () => { tr.remove(); totals(); };
+    tr.querySelector('.x-item').dispatchEvent(new Event('change'));
     upd();
   }
   function totals() {
