@@ -526,17 +526,22 @@ async function pageDashboard(view) {
 
 /* ---------------------------------------------------------------- purchases */
 async function pagePurchases(view) {
-  const list = await api('/purchases');
-  const total = list.reduce((a, p) => a + p.total, 0);
-  const due = list.reduce((a, p) => a + (p.total - p.paid), 0);
+  const q = sessionStorage.getItem('purQ') || '';
+  const res = await api('/purchases?limit=100&q=' + encodeURIComponent(q));
+  const list = res.items;
+  const total = res.totals.amount;
+  const due = res.totals.due;
   view.innerHTML = `
     <div class="cards">
-      <div class="card"><div class="k">عدد فواتير الشراء</div><div class="v">${list.length}</div></div>
+      <div class="card"><div class="k">عدد فواتير الشراء</div><div class="v">${fmt(res.count)}</div></div>
       <div class="card"><div class="k">إجمالي المشتريات</div><div class="v">${money(total)}</div></div>
       <div class="card red"><div class="k">متبقي على الموردين</div><div class="v">${money(due)}</div></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h3>فواتير الشراء</h3><div class="spacer"></div><button class="btn sm" id="p-ret">مرتجع مشتريات</button><a class="btn primary" href="#/purchases/new">+ فاتورة شراء</a></div>
+      <div class="panel-head"><h3>فواتير الشراء</h3><div class="spacer"></div>
+        <input id="pu-q" placeholder="بحث برقم الفاتورة أو المورد" value="${esc(q)}" style="max-width:220px">
+        <button class="btn sm" id="pu-qgo">بحث</button>
+        <button class="btn sm" id="p-ret">مرتجع مشتريات</button><a class="btn primary" href="#/purchases/new">+ فاتورة شراء</a></div>
       <div class="panel-body p0">
         ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>المورد</th><th class="hide-sm">الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th></th></tr></thead><tbody>
         ${list.map(p => `<tr>
@@ -548,6 +553,7 @@ async function pagePurchases(view) {
         </tbody></table>` : '<div class="empty">لا توجد فواتير شراء. ابدأ بفاتورة جديدة.</div>'}
       </div>
     </div>`;
+  el('pu-qgo').onclick = () => { sessionStorage.setItem('purQ', el('pu-q').value); route(); };
   view.querySelectorAll('[data-view]').forEach(b => b.onclick = () => showPurchase(list.find(p => p.id === b.dataset.view)));
   el('p-ret').onclick = () => purchaseReturnModal(list);
 }
@@ -1270,7 +1276,8 @@ async function pageStock(view, itemId) {
   const from = sessionStorage.getItem('mvFrom') || '';
   const to = sessionStorage.getItem('mvTo') || '';
   const qs = new URLSearchParams({ itemId: itemId || '', from, to });
-  const moves = await api('/movements?' + qs.toString());
+  const mvRes = await api('/movements?' + qs.toString());
+  const moves = mvRes.items;
 
   const balances = (kind) => S.items.filter(i => i.kind === kind).map(i => `<tr class="clickable" data-item="${i.id}">
       <td>${esc(i.name)}</td><td>${esc(i.unit)}</td><td class="num">${fmt(i.qty)}</td>
@@ -1353,19 +1360,25 @@ async function pageStocktake(view) {
 
 /* ---------------------------------------------------------------- sales */
 async function pageSales(view) {
-  const list = await api('/sales');
-  const total = list.reduce((a, s) => a + s.total, 0);
-  const profit = list.reduce((a, s) => a + s.profit, 0);
-  const due = list.reduce((a, s) => a + (s.total - s.paid), 0);
+  const q = sessionStorage.getItem('salesQ') || '';
+  const pageSize = 100;
+  const res = await api('/sales?limit=' + pageSize + '&q=' + encodeURIComponent(q));
+  const list = res.items;
+  const total = res.totals.amount;
+  const profit = res.totals.profit;
+  const due = res.totals.due;
   view.innerHTML = `
     <div class="cards">
-      <div class="card"><div class="k">فواتير البيع</div><div class="v">${list.length}</div></div>
+      <div class="card"><div class="k">فواتير البيع</div><div class="v">${fmt(res.count)}</div></div>
       <div class="card"><div class="k">إجمالي المبيعات</div><div class="v">${money(total)}</div></div>
       <div class="card green"><div class="k">إجمالي الربح</div><div class="v">${money(profit)}</div></div>
       <div class="card red"><div class="k">غير محصّل</div><div class="v">${money(due)}</div></div>
     </div>
     <div class="panel">
-      <div class="panel-head"><h3>فواتير البيع</h3><div class="spacer"></div><a class="btn primary" href="#/sales/new">+ فاتورة بيع</a></div>
+      <div class="panel-head"><h3>فواتير البيع</h3><div class="spacer"></div>
+        <input id="s-q" placeholder="بحث برقم الفاتورة أو العميل أو الصنف" value="${esc(q)}" style="max-width:240px">
+        <button class="btn sm" id="s-qgo">بحث</button>
+        <a class="btn primary" href="#/sales/new">+ فاتورة بيع</a></div>
       <div class="panel-body p0">
         ${list.length ? `<table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>العميل</th><th class="hide-sm">الأصناف</th><th>الإجمالي</th><th>المدفوع</th><th>الربح</th><th></th></tr></thead><tbody>
         ${list.map(s => `<tr><td>${dt(s.date)}</td><td class="num">${esc(s.no)}</td><td>${esc(s.customerName)}</td>
@@ -1373,9 +1386,19 @@ async function pageSales(view) {
           <td class="num">${money(s.total)}</td><td class="num">${money(s.paid)}</td>
           <td class="num pos">${money(s.profit)}</td>
           <td><button class="btn sm" data-view="${s.id}">عرض</button></td></tr>`).join('')}
-        </tbody></table>` : '<div class="empty">لا توجد فواتير بيع بعد</div>'}
+        </tbody></table>
+        <div class="row-line" style="padding:10px 12px">
+          <span class="muted">عرض ${list.length} من ${fmt(res.count)} فاتورة</span>
+          ${res.count > pageSize ? '<button class="btn sm" id="s-more">تحميل المزيد</button>' : ''}
+        </div>` : '<div class="empty">لا توجد فواتير بيع بعد</div>'}
       </div>
     </div>`;
+  el('s-qgo').onclick = () => { sessionStorage.setItem('salesQ', el('s-q').value); route(); };
+  if (el('s-more')) el('s-more').onclick = async () => {
+    const more = await api('/sales?limit=' + pageSize + '&offset=' + list.length + '&q=' + encodeURIComponent(q));
+    for (const sale of more.items) list.push(sale);
+    route();
+  };
   view.querySelectorAll('[data-view]').forEach(b => b.onclick = () => showSale(list.find(s => s.id === b.dataset.view)));
 }
 
@@ -1848,7 +1871,7 @@ async function pageSettings(view) {
 /* ---------------------------------------------------------------- sales returns */
 async function pageReturns(view) {
   const list = await api('/sales/returns');
-  const sales = await api('/sales');
+  const sales = (await api('/sales?limit=500')).items;
   view.innerHTML = `
     <div class="cards">
       <div class="card"><div class="k">عدد المرتجعات</div><div class="v">${list.length}</div></div>

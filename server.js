@@ -15,6 +15,7 @@ var require_db = __commonJS({
     var fs2 = require("fs");
     var path2 = require("path");
     var crypto2 = require("crypto");
+    var zlib = require("zlib");
     var DATA_DIR = process.env.DATA_DIR || path2.join(__dirname, "..", "data");
     var DB_FILE = path2.join(DATA_DIR, "db.json");
     var BACKUP_DIR = path2.join(DATA_DIR, "backups");
@@ -96,12 +97,26 @@ var require_db = __commonJS({
       tag text,
       doc jsonb NOT NULL
     )`);
-        const r = await pool.query("SELECT doc FROM erp_state WHERE id = 1");
-        if (r.rows.length) {
-          doc = migrate(r.rows[0].doc);
+        await pool.query(`CREATE TABLE IF NOT EXISTS erp_state_gz (
+      id integer PRIMARY KEY,
+      data bytea NOT NULL,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+        const gzRow = await pool.query("SELECT data FROM erp_state_gz WHERE id = 1");
+        if (gzRow.rows.length) {
+          doc = migrate(JSON.parse(zlib.gunzipSync(gzRow.rows[0].data).toString("utf8")));
         } else {
-          doc = defaults();
-          await pool.query("INSERT INTO erp_state (id, doc) VALUES (1, $1)", [JSON.stringify(doc)]);
+          const r = await pool.query("SELECT doc FROM erp_state WHERE id = 1");
+          if (r.rows.length) {
+            doc = migrate(r.rows[0].doc);
+          } else {
+            doc = defaults();
+            await pool.query("INSERT INTO erp_state (id, doc) VALUES (1, $1)", [JSON.stringify(doc)]);
+          }
+          await pool.query(
+            "INSERT INTO erp_state_gz (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1, updated_at = now()",
+            [zlib.gzipSync(Buffer.from(JSON.stringify(doc)), { level: 1 })]
+          );
         }
       } else {
         if (!fs2.existsSync(DATA_DIR)) fs2.mkdirSync(DATA_DIR, { recursive: true });
@@ -137,7 +152,6 @@ var require_db = __commonJS({
     }
     function persist() {
       if (!doc) return Promise.resolve();
-      const snapshot = JSON.stringify(doc);
       if (!pool) {
         try {
           saveNowFile();
@@ -146,7 +160,16 @@ var require_db = __commonJS({
         }
         return Promise.resolve();
       }
-      writing = writing.then(() => pool.query("UPDATE erp_state SET doc = $1, updated_at = now() WHERE id = 1", [snapshot])).catch((e) => console.error("db save failed", e.message));
+      const snapshot = JSON.stringify(doc);
+      const packed = zlib.gzipSync(Buffer.from(snapshot), { level: 1 });
+      writing = writing.then(() => pool.query("INSERT INTO erp_state_gz (id, data, updated_at) VALUES (1, $1, now()) ON CONFLICT (id) DO UPDATE SET data = $1, updated_at = now()", [packed])).catch(async (e) => {
+        console.error("compressed save failed, falling back to jsonb", e.message);
+        try {
+          await pool.query("UPDATE erp_state SET doc = $1, updated_at = now() WHERE id = 1", [snapshot]);
+        } catch (e2) {
+          console.error("db save failed", e2.message);
+        }
+      });
       return writing;
     }
     function load() {
@@ -1206,11 +1229,13 @@ var require_biz = __commonJS({
         return { id: s.id, no: s.no, party: s.customerName, date: day(s.date), dueDate: s.dueDate ? day(s.dueDate) : "\u0628\u062F\u0648\u0646 \u0627\u0633\u062A\u062D\u0642\u0627\u0642", remaining: r2(s.remaining), daysLate: Math.round((new Date(today) - new Date(base)) / 864e5) };
       }).sort((a, b) => b.daysLate - a.daysLate);
       const followups = (d2.followups || []).filter((f) => f.state !== "done" && f.dueDate && f.dueDate <= today).map((f) => ({ id: f.id, party: f.customerName, dueDate: f.dueDate, notes: f.notes || "", daysLate: Math.round((new Date(today) - new Date(f.dueDate)) / 864e5) }));
+      const cap = 50;
       return {
         today,
-        supplierDue,
-        customerDue,
-        followups,
+        supplierDue: supplierDue.slice(0, cap),
+        customerDue: customerDue.slice(0, cap),
+        followups: followups.slice(0, cap),
+        truncated: { supplierDue: supplierDue.length > cap, customerDue: customerDue.length > cap, followups: followups.length > cap },
         counts: {
           supplierDue: supplierDue.length,
           customerDue: customerDue.length,
@@ -1840,7 +1865,17 @@ function partyRoutes(kind) {
 partyRoutes("supplier");
 partyRoutes("customer");
 app.get("/api/purchases", auth, (req, res) => {
-  res.json(d().purchases);
+  const doc = d();
+  const limit = Math.min(Number(req.query.limit) || 100, 500);
+  const offset = Number(req.query.offset) || 0;
+  const q = String(req.query.q || "").trim();
+  let list = doc.purchases;
+  if (q) list = list.filter((x) => (x.no || "").includes(q) || (x.supplierName || "").includes(q));
+  const totals = {
+    amount: biz.r2(list.reduce((a, x) => a + x.total, 0)),
+    due: biz.r2(list.reduce((a, x) => a + (x.total - (x.paid || 0)), 0))
+  };
+  res.json({ items: list.slice(offset, offset + limit), count: list.length, offset, limit, totals });
 });
 app.get("/api/purchases/:id", auth, wrap((req, res) => {
   const p = d().purchases.find((x) => x.id === req.params.id);
@@ -1901,7 +1936,22 @@ app.get("/api/production/:id", auth, wrap((req, res) => {
 app.post("/api/production", auth, wrap((req, res) => {
   res.json(biz.createProduction(req.body || {}));
 }));
-app.get("/api/sales", auth, (req, res) => res.json(d().sales));
+app.get("/api/sales", auth, (req, res) => {
+  const doc = d();
+  const limit = Math.min(Number(req.query.limit) || 100, 500);
+  const offset = Number(req.query.offset) || 0;
+  const q = String(req.query.q || "").trim();
+  let list = doc.sales;
+  if (q) {
+    list = list.filter((x) => (x.no || "").includes(q) || (x.customerName || "").includes(q) || x.lines.some((l) => (l.itemName || "").includes(q)));
+  }
+  const totals = {
+    amount: biz.r2(list.reduce((a, x) => a + x.total, 0)),
+    profit: biz.r2(list.reduce((a, x) => a + (x.profit || 0), 0)),
+    due: biz.r2(list.reduce((a, x) => a + (x.total - (x.paid || 0)), 0))
+  };
+  res.json({ items: list.slice(offset, offset + limit), count: list.length, offset, limit, totals });
+});
 app.post("/api/sales", auth, wrap((req, res) => res.json(biz.createSale(req.body || {}))));
 app.get("/api/sales/returns", auth, (req, res) => res.json(d().saleReturns));
 app.post("/api/sales/returns", auth, wrap((req, res) => res.json(biz.createSaleReturn(req.body || {}))));
@@ -1924,11 +1974,14 @@ app.post("/api/stock/adjust", auth, wrap((req, res) => res.json(biz.adjustStock(
 app.get("/api/adjustments", auth, (req, res) => res.json(d().adjustments));
 app.get("/api/movements", auth, (req, res) => {
   const { itemId, from, to } = req.query;
+  const limit = Math.min(Number(req.query.limit) || 500, 2e3);
+  const offset = Number(req.query.offset) || 0;
   let list = d().movements;
   if (itemId) list = list.filter((m) => m.itemId === itemId);
   if (from) list = list.filter((m) => (m.date || "").slice(0, 10) >= from);
   if (to) list = list.filter((m) => (m.date || "").slice(0, 10) <= to);
-  res.json(list.slice(0, 3e3));
+  list = list.slice().reverse();
+  res.json({ items: list.slice(offset, offset + limit), count: list.length, offset, limit });
 });
 function customerStatement(id) {
   const doc = d();
