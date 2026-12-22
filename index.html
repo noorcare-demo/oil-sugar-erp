@@ -466,11 +466,13 @@ async function pageDashboard(view) {
           <div class="stat"><div class="k">فواتير موردين متأخرة</div><div class="v neg">${al.counts.supplierDue || 0} · ${money(al.counts.supplierAmount || 0)}</div></div>
           <div class="stat"><div class="k">مستحقات عملاء متأخرة</div><div class="v neg">${al.counts.customerDue || 0} · ${money(al.counts.customerAmount || 0)}</div></div>
           <div class="stat"><div class="k">متابعات مستحقة اليوم</div><div class="v gold">${al.counts.followups || 0}</div></div>
+          <div class="stat"><div class="k">تصفية أجور (يوم ${al.payrollDue ? al.payrollDue.day : '-'})</div><div class="v ${al.payrollDue && al.payrollDue.overdue ? 'neg' : ''}">${al.payrollDue ? (al.payrollDue.unpaidCount + ' موظف · ' + money(al.payrollDue.estimatedTotal)) : '-'}</div></div>
         </div>
         ${(al.supplierDue.length + al.customerDue.length + al.followups.length) ? `<table><thead><tr><th>النوع</th><th>الطرف</th><th>المستند</th><th>الاستحقاق</th><th>المتأخر</th><th>المبلغ</th></tr></thead><tbody>
           ${al.supplierDue.slice(0, 6).map(x => `<tr><td><span class="tag warn">مورد</span></td><td>${esc(x.party)}</td><td class="num">${esc(x.no)}</td><td>${esc(x.dueDate)}</td><td class="num neg">${x.daysLate} يوم</td><td class="num">${money(x.remaining)}</td></tr>`).join('')}
           ${al.customerDue.slice(0, 6).map(x => `<tr><td><span class="tag ok">عميل</span></td><td>${esc(x.party)}</td><td class="num">${esc(x.no)}</td><td>${esc(x.dueDate)}</td><td class="num neg">${x.daysLate} يوم</td><td class="num">${money(x.remaining)}</td></tr>`).join('')}
           ${al.followups.slice(0, 6).map(x => `<tr><td><span class="tag">متابعة</span></td><td>${esc(x.party)}</td><td class="muted">${esc(x.notes)}</td><td>${esc(x.dueDate)}</td><td class="num neg">${x.daysLate} يوم</td><td class="num">-</td></tr>`).join('')}
+          ${al.payrollDue && (al.payrollDue.overdue || al.payrollDue.dueSoon) ? `<tr><td><span class="tag warn">تصفية أجور</span></td><td>${esc((al.payrollDue.unpaidNames || []).join('، ') || '-')}</td><td class="muted">${al.payrollDue.unpaidCount} موظف لم تُصفَّ بعد</td><td>${esc(al.payrollDue.dueDate)}</td><td class="num ${al.payrollDue.overdue ? 'neg' : ''}">${al.payrollDue.overdue ? 'متأخر' : 'قريب'}</td><td class="num">${money(al.payrollDue.estimatedTotal)}</td></tr>` : ''}
         </tbody></table>` : '<div class="empty">لا توجد تنبيهات مستحقة</div>'}
       </div>
     </div>
@@ -1717,10 +1719,17 @@ async function pageExpenses(view) {
       <button class="btn primary" id="e-save" style="margin-top:14px">تسجيل المصروف</button>
     </div></div>
     <div class="panel"><div class="panel-head"><h3>المصروفات المسجلة</h3></div><div class="panel-body p0">
-      ${list.length ? `<table><thead><tr><th>التاريخ</th><th>المستند</th><th>البند</th><th>المبلغ</th><th>المستلم</th><th>ملاحظات</th></tr></thead><tbody>
-      ${list.map(e => `<tr><td>${dt(e.date)}</td><td class="num">${esc(e.no)}</td><td>${esc(e.category)}</td><td class="num neg">${money(e.amount)}</td><td>${esc(e.payee || '-')}</td><td class="muted">${esc(e.notes || '')}</td></tr>`).join('')}
+      ${list.length ? `<table><thead><tr><th>التاريخ</th><th>المستند</th><th>البند</th><th>المبلغ</th><th>المستلم</th><th class="hide-sm">ملاحظات</th><th></th></tr></thead><tbody>
+      ${list.map(e => `<tr><td>${dt(e.date)}</td><td class="num">${esc(e.no)}</td><td>${esc(e.category)}</td><td class="num neg">${money(e.amount)}</td><td>${esc(e.payee || '-')}</td><td class="muted hide-sm">${esc(e.notes || '')}</td>
+        <td class="row-line"><button class="btn sm" data-eedit="${e.id}">تعديل</button><button class="btn sm danger" data-edel="${e.id}">حذف</button></td></tr>`).join('')}
       </tbody></table>` : '<div class="empty">لا توجد مصروفات</div>'}
     </div></div>`;
+  view.querySelectorAll('[data-eedit]').forEach(b => b.onclick = () => expenseEditModal(list.find(x => x.id === b.dataset.eedit)));
+  view.querySelectorAll('[data-edel]').forEach(b => b.onclick = async () => {
+    if (!confirm('حذف المصروف وعكس أثره على الخزينة؟')) return;
+    try { await api('/expenses/' + b.dataset.edel, { method: 'DELETE' }); await refresh(); route(); toast('تم حذف المصروف'); }
+    catch (e) { toast(e.message, true); }
+  });
   el('e-save').onclick = async () => {
     try {
       await api('/expenses', { method: 'POST', body: {
@@ -1730,6 +1739,33 @@ async function pageExpenses(view) {
       toast('تم تسجيل المصروف'); route();
     } catch (e) { toast(e.message, true); }
   };
+}
+
+function expenseEditModal(e) {
+  const cats = ['أجور عمال', 'نقل وشحن', 'صيانة', 'كهرباء ومياه', 'مصروفات تعبئة', 'إدارية', 'أخرى'];
+  openModal('تعديل المصروف ' + e.no, `
+    <div class="form-grid">
+      <div class="field"><label>البند</label><select id="ee-cat">${cats.map(c => `<option ${e.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div class="field"><label>المبلغ</label><input id="ee-amount" type="number" step="any" value="${e.amount}"></div>
+      <div class="field"><label>التاريخ</label><input id="ee-date" type="date" value="${(e.date || '').slice(0, 10)}"></div>
+      <div class="field"><label>المستلم / الجهة</label><input id="ee-payee" value="${esc(e.payee || '')}"></div>
+    </div>
+    <div class="field" style="margin-top:10px"><label>ملاحظات</label><input id="ee-notes" value="${esc(e.notes || '')}"></div>
+    <p class="muted" style="margin-top:8px">التعديل بيحدّث حركة الخزينة المرتبطة بالمصروف ويسجّل في سجل التغييرات.</p>
+    <button class="btn primary wide" id="ee-save" style="margin-top:10px">حفظ التعديل</button>`, body => {
+    body.querySelector('#ee-save').onclick = async () => {
+      try {
+        await api('/expenses/' + e.id, { method: 'PUT', body: {
+          category: body.querySelector('#ee-cat').value,
+          amount: Number(body.querySelector('#ee-amount').value),
+          date: body.querySelector('#ee-date').value,
+          payee: body.querySelector('#ee-payee').value,
+          notes: body.querySelector('#ee-notes').value
+        } });
+        closeModal(); await refresh(); route(); toast('تم تعديل المصروف');
+      } catch (err) { toast(err.message, true); }
+    };
+  });
 }
 
 /* ---------------------------------------------------------------- reports */

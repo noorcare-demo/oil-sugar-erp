@@ -44,6 +44,7 @@ var require_db = __commonJS({
           backupKeep: 40,
           lastBackupAt: null,
           setupDone: false,
+          payrollDay: 28,
           prefixes: { purchase: "PUR", sale: "SAL", production: "PRD", receipt: "RCV", payment: "PAY", expense: "EXP", adjust: "ADJ", return: "RET", payroll: "WGS", pret: "PRT" }
         },
         auth: { salt: null, hash: null },
@@ -1229,17 +1230,39 @@ var require_biz = __commonJS({
         return { id: s.id, no: s.no, party: s.customerName, date: day(s.date), dueDate: s.dueDate ? day(s.dueDate) : "\u0628\u062F\u0648\u0646 \u0627\u0633\u062A\u062D\u0642\u0627\u0642", remaining: r2(s.remaining), daysLate: Math.round((new Date(today) - new Date(base)) / 864e5) };
       }).sort((a, b) => b.daysLate - a.daysLate);
       const followups = (d2.followups || []).filter((f) => f.state !== "done" && f.dueDate && f.dueDate <= today).map((f) => ({ id: f.id, party: f.customerName, dueDate: f.dueDate, notes: f.notes || "", daysLate: Math.round((new Date(today) - new Date(f.dueDate)) / 864e5) }));
+      const payrollDay = Math.min(28, Math.max(1, Number(d2.settings.payrollDay) || 28));
+      const y = today.slice(0, 4), m = today.slice(5, 7);
+      const dueDate = `${y}-${m}-${String(payrollDay).padStart(2, "0")}`;
+      const monthKey = `${y}-${m}`;
+      const activeEmployees = d2.employees.filter((e) => e.active !== false);
+      const paidThisMonth = (d2.payrolls || []).filter((pr) => String(pr.date || "").slice(0, 7) === monthKey);
+      const paidIds = new Set(paidThisMonth.map((pr) => pr.employeeId));
+      const unpaidEmployees = activeEmployees.filter((e) => !paidIds.has(e.id));
+      const payrollDue = {
+        dueDate,
+        day: payrollDay,
+        employees: activeEmployees.length,
+        paidCount: paidThisMonth.length,
+        unpaidCount: unpaidEmployees.length,
+        unpaidNames: unpaidEmployees.slice(0, 8).map((e) => e.name),
+        estimatedTotal: r2(unpaidEmployees.reduce((a, e) => a + (Number(e.wage) || 0), 0)),
+        overdue: today > dueDate && unpaidEmployees.length > 0,
+        dueSoon: today <= dueDate && (new Date(dueDate) - new Date(today)) / 864e5 <= 3 && unpaidEmployees.length > 0
+      };
       const cap = 50;
       return {
         today,
         supplierDue: supplierDue.slice(0, cap),
         customerDue: customerDue.slice(0, cap),
         followups: followups.slice(0, cap),
+        payrollDue,
         truncated: { supplierDue: supplierDue.length > cap, customerDue: customerDue.length > cap, followups: followups.length > cap },
         counts: {
           supplierDue: supplierDue.length,
           customerDue: customerDue.length,
           followups: followups.length,
+          payrollUnpaid: payrollDue.unpaidCount,
+          payrollOverdue: payrollDue.overdue ? 1 : 0,
           supplierAmount: r2(supplierDue.reduce((a, x) => a + x.remaining, 0)),
           customerAmount: r2(customerDue.reduce((a, x) => a + x.remaining, 0))
         }
@@ -1969,6 +1992,39 @@ app.delete("/api/payments/:id", auth, wrap((req, res) => res.json(biz.deletePaym
 app.get("/api/alerts", auth, wrap((req, res) => res.json(biz.alerts(req.query.today))));
 app.get("/api/expenses", auth, (req, res) => res.json(d().expenses));
 app.post("/api/expenses", auth, wrap((req, res) => res.json(biz.createExpense(req.body || {}))));
+app.put("/api/expenses/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const e = doc.expenses.find((x) => x.id === req.params.id);
+  if (!e) throw new Error("\u0627\u0644\u0645\u0635\u0631\u0648\u0641 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  const b = req.body || {};
+  const before = { category: e.category, amount: e.amount, date: e.date, payee: e.payee, notes: e.notes };
+  if (b.category) e.category = b.category;
+  if (b.amount !== void 0 && Number(b.amount) > 0) e.amount = biz.r2(b.amount);
+  if (b.date) e.date = new Date(b.date).toISOString();
+  if (b.payee !== void 0) e.payee = b.payee;
+  if (b.notes !== void 0) e.notes = b.notes;
+  e.editedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const t = doc.treasury.find((t2) => t2.refType === "expense" && t2.refId === e.id);
+  if (t) {
+    t.amount = e.amount;
+    t.date = e.date;
+    t.reason = "\u0645\u0635\u0631\u0648\u0641: " + e.category;
+    t.party = e.payee;
+  }
+  dbm.audit("expense.edit", `${e.no}: ${JSON.stringify(before)} \u2192 ${JSON.stringify({ category: e.category, amount: e.amount, date: e.date, payee: e.payee })}`);
+  dbm.save();
+  res.json(e);
+}));
+app.delete("/api/expenses/:id", auth, wrap((req, res) => {
+  const doc = d();
+  const e = doc.expenses.find((x) => x.id === req.params.id);
+  if (!e) throw new Error("\u0627\u0644\u0645\u0635\u0631\u0648\u0641 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  doc.treasury = doc.treasury.filter((t) => !(t.refType === "expense" && t.refId === e.id));
+  doc.expenses = doc.expenses.filter((x) => x.id !== e.id);
+  dbm.audit("expense.delete", `${e.no} - ${e.category} - ${e.amount}`);
+  dbm.save();
+  res.json({ ok: true });
+}));
 app.get("/api/treasury", auth, (req, res) => res.json({ balance: biz.treasuryBalance(), list: d().treasury }));
 app.post("/api/stock/adjust", auth, wrap((req, res) => res.json(biz.adjustStock(req.body || {}))));
 app.get("/api/adjustments", auth, (req, res) => res.json(d().adjustments));
@@ -2075,6 +2131,7 @@ app.post("/api/settings", auth, wrap((req, res) => {
   if (b.allowNegativeStock !== void 0) doc.settings.allowNegativeStock = !!b.allowNegativeStock;
   if (b.lowStockDefault !== void 0) doc.settings.lowStockDefault = Number(b.lowStockDefault) || 0;
   if (b.backupKeep !== void 0) doc.settings.backupKeep = Number(b.backupKeep) || 40;
+  if (b.payrollDay !== void 0) doc.settings.payrollDay = Math.min(28, Math.max(1, Number(b.payrollDay) || 28));
   dbm.audit("settings.update", "");
   dbm.save();
   res.json(doc.settings);
