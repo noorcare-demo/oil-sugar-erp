@@ -65,6 +65,7 @@ var require_db = __commonJS({
         payrolls: [],
         partners: [],
         partnerMoves: [],
+        distributions: [],
         followups: [],
         movements: [],
         audit: []
@@ -2203,17 +2204,35 @@ app.put("/api/partners/:id", auth, wrap((req, res) => {
   res.json(p);
 }));
 app.get("/api/partner-moves", auth, (req, res) => res.json(d().partnerMoves));
+app.get("/api/partners/distributions", auth, (req, res) => res.json(d().distributions || []));
 app.post("/api/partners/distribute", auth, wrap((req, res) => {
   const doc = d();
+  doc.distributions = doc.distributions || [];
   const from = req.body.from || (/* @__PURE__ */ new Date()).toISOString().slice(0, 7) + "-01";
   const to = req.body.to || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  if (String(from) > String(to)) throw new Error("\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0628\u062F\u0627\u064A\u0629 \u0628\u0639\u062F \u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0646\u0647\u0627\u064A\u0629");
+  const overlap = doc.distributions.find((b) => !(String(to) < b.from || String(from) > b.to));
+  if (overlap) {
+    throw new Error(`\u0627\u0644\u0641\u062A\u0631\u0629 ${from} \u2192 ${to} \u0645\u062A\u062F\u0627\u062E\u0644\u0629 \u0645\u0639 \u062A\u0648\u0632\u064A\u0639 \u0633\u0627\u0628\u0642 (${overlap.from} \u2192 ${overlap.to}). \u0645\u0645\u0646\u0648\u0639 \u062A\u0648\u0632\u064A\u0639 \u0646\u0641\u0633 \u0627\u0644\u0631\u0628\u062D \u0645\u0631\u062A\u064A\u0646 \u2014 \u0627\u062E\u062A\u0631 \u0641\u062A\u0631\u0629 \u063A\u064A\u0631 \u0645\u062A\u062F\u0627\u062E\u0644\u0629.`);
+  }
   const partners = doc.partners.filter((x) => Number(x.share) > 0);
   if (!partners.length) throw new Error("\u062D\u062F\u062F \u0646\u0633\u0628 \u0627\u0644\u0634\u0631\u0643\u0627\u0621 \u0623\u0648\u0644\u0627\u064B");
   const dash = rep.dashboard(from, to);
   const profit = biz.r2(dash.netProfit);
   if (!(profit > 0)) throw new Error(`\u0644\u0627 \u064A\u0648\u062C\u062F \u0631\u0628\u062D \u0641\u064A \u0627\u0644\u0641\u062A\u0631\u0629 ${from} \u2192 ${to} (\u0635\u0627\u0641\u064A ${profit}). \u0631\u0627\u062C\u0639 \u0627\u0644\u0623\u0631\u0628\u0627\u062D \u0648\u0627\u0644\u062E\u0633\u0627\u0626\u0631 \u0623\u0648\u0644\u0627\u064B.`);
   const totalShare = partners.reduce((a, x) => a + Number(x.share), 0);
-  const moves = [];
+  const batch = {
+    id: dbm.newId(),
+    from,
+    to,
+    profit,
+    totalShare,
+    moves: [],
+    status: "recognized",
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    paidAt: null,
+    paidTotal: 0
+  };
   for (const partner of partners) {
     const amount = biz.r2(profit * Number(partner.share) / totalShare);
     if (amount <= 0) continue;
@@ -2224,15 +2243,49 @@ app.post("/api/partners/distribute", auth, wrap((req, res) => {
       partnerName: partner.name,
       type: "distribution",
       amount,
-      notes: `\u062A\u0648\u0632\u064A\u0639 \u0623\u0631\u0628\u0627\u062D ${from} \u2192 ${to} (\u0646\u0633\u0628\u0629 ${partner.share}%)`
+      paid: 0,
+      paidAt: null,
+      batchId: batch.id,
+      notes: `\u0627\u0633\u062A\u062D\u0642\u0627\u0642 \u062A\u0648\u0632\u064A\u0639 \u0623\u0631\u0628\u0627\u062D ${from} \u2192 ${to} (\u0646\u0633\u0628\u0629 ${partner.share}%)`
     };
     doc.partnerMoves.unshift(m);
-    biz.treasury({ date: to, dir: "out", amount, reason: "\u062A\u0648\u0632\u064A\u0639 \u0623\u0631\u0628\u0627\u062D \u0634\u0631\u0643\u0627\u0621", party: partner.name, refType: "partner", refId: m.id });
-    moves.push(m);
+    batch.moves.push({ id: m.id, partnerId: partner.id, partnerName: partner.name, share: partner.share, amount });
   }
-  dbm.audit("partner.distribute", `${from} \u2192 ${to} : \u0631\u0628\u062D ${profit} \u0639\u0644\u0649 ${moves.length} \u0634\u0631\u064A\u0643`);
+  doc.distributions.unshift(batch);
+  dbm.audit("partner.distribute", `${from} \u2192 ${to}: \u0631\u0628\u062D ${profit} \u0639\u0644\u0649 ${batch.moves.length} \u0634\u0631\u064A\u0643 (\u0627\u0633\u062A\u062D\u0642\u0627\u0642 \u0641\u0642\u0637\u060C \u0628\u062F\u0648\u0646 \u0635\u0631\u0641 \u0646\u0642\u062F\u064A\u0629)`);
   dbm.save();
-  res.json({ profit, from, to, moves });
+  res.json(batch);
+}));
+app.post("/api/partners/distributions/:id/pay", auth, wrap((req, res) => {
+  const doc = d();
+  const batch = (doc.distributions || []).find((b) => b.id === req.params.id);
+  if (!batch) throw new Error("\u0627\u0644\u062A\u0648\u0632\u064A\u0639 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F");
+  if (batch.paidAt) throw new Error(`\u0647\u0630\u0627 \u0627\u0644\u062A\u0648\u0632\u064A\u0639 \u0635\u064F\u0631\u0641 \u0628\u0627\u0644\u0641\u0639\u0644 \u0628\u062A\u0627\u0631\u064A\u062E ${String(batch.paidAt).slice(0, 10)} \u2014 \u0644\u0627 \u064A\u0645\u0643\u0646 \u0635\u0631\u0641\u0647 \u0645\u0631\u062A\u064A\u0646.`);
+  const date = req.body.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  let total = 0;
+  for (const line of batch.moves) {
+    const m = doc.partnerMoves.find((x) => x.id === line.id);
+    if (!m || m.paid) continue;
+    m.paid = m.amount;
+    m.paidAt = date;
+    biz.treasury({
+      date,
+      dir: "out",
+      amount: m.amount,
+      reason: "\u0635\u0631\u0641 \u062A\u0648\u0632\u064A\u0639 \u0623\u0631\u0628\u0627\u062D",
+      party: m.partnerName,
+      refType: "partner",
+      refId: m.id,
+      refNo: ""
+    });
+    total = biz.r2(total + m.amount);
+  }
+  batch.paidAt = date;
+  batch.status = "paid";
+  batch.paidTotal = total;
+  dbm.audit("partner.distribute.pay", `${batch.from} \u2192 ${batch.to}: \u0635\u0631\u0641 \u0646\u0642\u062F\u064A ${total}`);
+  dbm.save();
+  res.json(batch);
 }));
 app.post("/api/partner-moves", auth, wrap((req, res) => {
   const doc = d();

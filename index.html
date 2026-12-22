@@ -2085,6 +2085,7 @@ async function pageAttendance(view) {
 async function pagePartners(view) {
   const partners = await api('/partners');
   const moves = await api('/partner-moves');
+  const dists = await api('/partners/distributions').catch(() => []);
   const totalShare = partners.reduce((a, p) => a + p.share, 0);
   view.innerHTML = `
     <div class="cards">
@@ -2105,6 +2106,18 @@ async function pagePartners(view) {
       </div>
     </div>
     <div class="panel">
+      <div class="panel-head"><h3>توزيعات الأرباح</h3><div class="spacer"></div><span class="muted">الاستحقاق يُسجّل أولاً، والصرف النقدي حركة منفصلة</span></div>
+      <div class="panel-body p0">
+        ${dists.length ? `<table><thead><tr><th>الفترة</th><th>صافي ربح الفترة</th><th>الموزّع</th><th>الحالة</th><th>تاريخ الصرف</th><th></th></tr></thead><tbody>
+        ${dists.map(b => `<tr><td>${b.from} → ${b.to}</td><td class="num">${money(b.profit)}</td>
+          <td class="num">${money(b.moves.reduce((a, m) => a + m.amount, 0))}</td>
+          <td>${b.status === 'paid' ? '<span class="tag ok">مصروف</span>' : '<span class="tag warn">استحقاق غير مصروف</span>'}</td>
+          <td class="muted">${b.paidAt ? dt(b.paidAt) : '-'}</td>
+          <td>${b.status === 'paid' ? '' : `<button class="btn sm gold" data-pay="${b.id}">صرف نقداً</button>`}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="empty">لا توجد توزيعات بعد</div>'}
+      </div>
+    </div>
+    <div class="panel">
       <div class="panel-head"><h3>حركات الشركاء</h3></div>
       <div class="panel-body p0">
         ${moves.length ? `<table><thead><tr><th>التاريخ</th><th>الشريك</th><th>النوع</th><th>المبلغ</th><th>ملاحظات</th></tr></thead><tbody>
@@ -2115,8 +2128,13 @@ async function pagePartners(view) {
       </div>
     </div>`;
   el('p-new').onclick = () => partnerModal();
+  view.querySelectorAll('[data-pay]').forEach(b => b.onclick = async () => {
+    if (!confirm('تسجيل صرف نقدي لهذا التوزيع من الخزينة؟')) return;
+    try { const r = await api('/partners/distributions/' + b.dataset.pay + '/pay', { method: 'POST', body: {} }); await refresh(); route(); toast('تم صرف ' + fmt(r.paidTotal || 0)); }
+    catch (e) { toast(e.message, true); }
+  });
   el('p-dist').onclick = () => openModal('توزيع أرباح الفترة', `
-    <p class="muted">يحسب صافي ربح الفترة من المبيعات والتكلفة والمصروفات، ويوزّعه على الشركاء بنسبهم، ويسجّل حركة توزيع لكل شريك مع صرف من الخزينة.</p>
+    <p class="muted">يحسب صافي ربح الفترة من المبيعات والتكلفة والمصروفات، ويسجّل استحقاق توزيع لكل شريك بنسبته — بدون صرف نقدية. الصرف النقدي خطوة منفصلة من زر «صرف نقداً». الفترات المتداخلة مرفوضة حتى لا يتوزع نفس الربح مرتين.</p>
     <div class="form-grid" style="margin-top:10px">
       <div class="field"><label>من</label><input id="pd-from" type="date" value="${monthStart()}"></div>
       <div class="field"><label>إلى</label><input id="pd-to" type="date" value="${today()}"></div>
@@ -2127,7 +2145,7 @@ async function pagePartners(view) {
       try {
         const r = await api('/partners/distribute', { method: 'POST', body: { from: body.querySelector('#pd-from').value, to: body.querySelector('#pd-to').value } });
         closeModal(); await refresh(); route();
-        toast('تم توزيع ربح ' + fmt(r.profit) + ' على ' + r.moves.length + ' شريك');
+        toast('تم تسجيل استحقاق توزيع ربح ' + fmt(r.profit) + ' على ' + r.moves.length + ' شريك');
       } catch (e) { toast(e.message, true); }
     };
   });
