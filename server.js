@@ -1864,6 +1864,7 @@ function partyRoutes(kind) {
 }
 partyRoutes("supplier");
 partyRoutes("customer");
+app.get("/api/purchases/returns", auth, (req, res) => res.json(d().purchaseReturns || []));
 app.get("/api/purchases", auth, (req, res) => {
   const doc = d();
   const limit = Math.min(Number(req.query.limit) || 100, 500);
@@ -1885,7 +1886,6 @@ app.get("/api/purchases/:id", auth, wrap((req, res) => {
 app.post("/api/purchases", auth, wrap((req, res) => {
   res.json(biz.savePurchase(req.body || {}));
 }));
-app.get("/api/purchases/returns", auth, (req, res) => res.json(d().purchaseReturns || []));
 app.post("/api/purchases/returns", auth, wrap((req, res) => {
   res.json(biz.createPurchaseReturn(req.body || {}));
 }));
